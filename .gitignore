@@ -1,0 +1,55 @@
+# Dependencies
+node_modules/
+.expo/
+.yarn/
+
+# Build outputs
+*.apk
+*.aab
+*.ipa
+android/app/build/
+android/build/
+ios/build/
+*.hprof
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+google-services.json
+
+# IDE
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Expo
+dist/
+web-build/
+
+# Gradle
+.gradle/
+local.properties
+
+# Maps (large offline files)
+*.map
+*.osm.pbf
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# TypeScript
+*.tsbuildinfo
