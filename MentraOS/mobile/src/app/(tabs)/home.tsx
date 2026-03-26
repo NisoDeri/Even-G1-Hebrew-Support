@@ -1,50 +1,90 @@
 import {useFocusEffect} from "@react-navigation/native"
-import {useCallback, useEffect, useRef} from "react"
-import {Platform, ScrollView, View} from "react-native"
-import {useSharedValue} from "react-native-reanimated"
+import {useCallback, useEffect, useRef, useState} from "react"
+import {Platform, ScrollView, View, Image, TouchableOpacity, Dimensions} from "react-native"
 import {LinearGradient} from "expo-linear-gradient"
-import MaskedView from "@react-native-masked-view/masked-view"
 
-import {MentraLogoStandalone} from "@/components/brands/MentraLogoStandalone"
-import {CustomBackground} from "@/components/home/CustomBackground"
-import {ActiveForegroundApp} from "@/components/home/ActiveForegroundApp"
-import {BackgroundAppsLink} from "@/components/home/BackgroundAppsLink"
-import {CompactDeviceStatus} from "@/components/home/CompactDeviceStatus"
-import {AppsGrid} from "@/components/home/AppsGrid"
-import {IncompatibleApps} from "@/components/home/IncompatibleApps"
-import {PairGlassesCard} from "@/components/home/PairGlassesCard"
-import {Header, Screen} from "@/components/ignite"
-import NonProdWarning from "@/components/home/NonProdWarning"
-import {Group} from "@/components/ui"
+import {Icon, Text} from "@/components/ignite"
+import {Screen} from "@/components/ignite"
 import {useRefreshApplets} from "@/stores/applets"
 import {SETTINGS, useSetting} from "@/stores/settings"
 import {useGlassesStore} from "@/stores/glasses"
 import {useCoreStore} from "@/stores/core"
-import WebsocketStatus from "@/components/error/WebsocketStatus"
-import CoreStatusBar from "@/components/dev/CoreStatusBar"
-import AppSwitcherButton from "@/components/home/AppSwitcherButtton"
-import AppSwitcher from "@/components/home/AppSwitcher"
-import {DeviceStatus} from "@/components/home/DeviceStatus"
+import {useAppTheme} from "@/contexts/ThemeContext"
+import {useNavigationHistory} from "@/contexts/NavigationHistoryContext"
 import {attemptReconnectToDefaultWearable} from "@/effects/Reconnect"
 import {useSaferAreaInsets} from "@/contexts/SaferAreaContext"
-import AllAppsGridSheet from "@/components/home/AllAppsGridSheet"
-import BottomSheet from "@gorhom/bottom-sheet"
-import {BlurTargetView, BlurView} from "expo-blur"
+import {AppsGrid} from "@/components/home/AppsGrid"
+import {PairGlassesCard} from "@/components/home/PairGlassesCard"
+import {Group} from "@/components/ui"
+import CoreStatusBar from "@/components/dev/CoreStatusBar"
+import CoreModule from "core"
+import {DeviceTypes} from "@/../../cloud/packages/types/src"
+import {
+  getEvenRealitiesG1Image,
+  getGlassesImage,
+  getGlassesOpenImage,
+  getGlassesClosedImage,
+} from "@/utils/getGlassesImage"
+
+const {width: SCREEN_WIDTH} = Dimensions.get("window")
+const TILE_GAP = 8
+const TILE_WIDTH = (SCREEN_WIDTH - 32 - TILE_GAP) / 2
+
+interface FeatureTileProps {
+  icon: string
+  label: string
+  onPress: () => void
+  wide?: boolean
+  height?: number
+  children?: React.ReactNode
+  accentColor?: string
+}
+
+function FeatureTile({icon, label, onPress, wide, height = 100, children, accentColor}: FeatureTileProps) {
+  const {theme} = useAppTheme()
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      activeOpacity={0.7}
+      style={{
+        width: wide ? SCREEN_WIDTH - 32 : TILE_WIDTH,
+        height,
+        backgroundColor: "#2C2C2E",
+        borderRadius: 12,
+        padding: 14,
+        justifyContent: "space-between",
+      }}>
+      {children ? (
+        children
+      ) : (
+        <>
+          <Icon name={icon as any} size={24} color={accentColor || "#999"} />
+          <Text style={{color: "#E8E8E8", fontSize: 14, fontWeight: "500"}}>{label}</Text>
+        </>
+      )}
+    </TouchableOpacity>
+  )
+}
 
 export default function Homepage() {
   const refreshApplets = useRefreshApplets()
   const [defaultWearable] = useSetting(SETTINGS.default_wearable.key)
-  const [offlineMode] = useSetting(SETTINGS.offline_mode.key)
   const [debugCoreStatusBarEnabled] = useSetting(SETTINGS.debug_core_status_bar.key)
   const glassesConnected = useGlassesStore((state) => state.connected)
+  const glassesFullyBooted = useGlassesStore((state) => state.fullyBooted)
+  const glassesStyle = useGlassesStore((state) => state.style)
+  const color = useGlassesStore((state) => state.color)
+  const batteryLevel = useGlassesStore((state) => state.batteryLevel)
+  const charging = useGlassesStore((state) => state.charging)
+  const caseRemoved = useGlassesStore((state) => state.caseRemoved)
+  const caseBatteryLevel = useGlassesStore((state) => state.caseBatteryLevel)
+  const caseOpen = useGlassesStore((state) => state.caseOpen)
   const isSearching = useCoreStore((state) => state.searching)
   const hasAttemptedInitialConnect = useRef(false)
-  const [appSwitcherUi] = useSetting(SETTINGS.app_switcher_ui.key)
-  const swipeProgress = useSharedValue(0)
+  const {push} = useNavigationHistory()
+  const {theme} = useAppTheme()
   const insets = useSaferAreaInsets()
-  const bottomSheetRef = useRef<BottomSheet>(null)
-  const blurTargetRef = useRef<View | null>(null)
-  const [androidBlur] = useSetting(SETTINGS.android_blur.key)
+  const [silentMode, setSilentMode] = useState(false)
 
   useFocusEffect(
     useCallback(() => {
@@ -54,150 +94,289 @@ export default function Homepage() {
 
   useEffect(() => {
     const attemptInitialConnect = async () => {
-      if (hasAttemptedInitialConnect.current) {
-        return
-      }
+      if (hasAttemptedInitialConnect.current) return
       let attempted = await attemptReconnectToDefaultWearable()
-      if (attempted) {
-        hasAttemptedInitialConnect.current = true
-      }
+      if (attempted) hasAttemptedInitialConnect.current = true
     }
-
     attemptInitialConnect()
   }, [glassesConnected, isSearching, defaultWearable])
 
-  const renderContent = () => {
-    if (!defaultWearable) {
-      return (
-        <>
-          {debugCoreStatusBarEnabled && <CoreStatusBar />}
-          <Group>
-            <PairGlassesCard />
-          </Group>
-          <View className="flex-1" />
-          <AppsGrid />
-        </>
-      )
+  const getCurrentGlassesImage = () => {
+    if (!defaultWearable) return null
+    if (defaultWearable === DeviceTypes.G1) {
+      let state = "folded"
+      if (!caseRemoved) {
+        state = caseOpen ? "case_open" : "case_close"
+      }
+      return getEvenRealitiesG1Image(glassesStyle, color, state, "l", true, caseBatteryLevel)
     }
-
-    return (
-      <>
-        {debugCoreStatusBarEnabled && <CoreStatusBar />}
-        <Group>
-          {!appSwitcherUi && <CompactDeviceStatus />}
-          {appSwitcherUi && <DeviceStatus />}
-          {!offlineMode && !appSwitcherUi && <BackgroundAppsLink />}
-        </Group>
-        <View className="h-2" />
-        {!appSwitcherUi && <ActiveForegroundApp />}
-        <AppsGrid />
-      </>
-    )
+    let image = getGlassesImage(defaultWearable)
+    if (!caseRemoved) {
+      image = caseOpen ? getGlassesOpenImage(defaultWearable) : getGlassesClosedImage(defaultWearable)
+    }
+    return image
   }
 
-  const handleGridButtonPress = () => {
-    bottomSheetRef.current?.expand()
-  }
+  const batteryIcon = charging
+    ? "battery-charging"
+    : batteryLevel >= 75
+    ? "battery-3"
+    : batteryLevel >= 50
+    ? "battery-2"
+    : batteryLevel >= 25
+    ? "battery-1"
+    : "battery-0"
 
-  const renderTopPadding = () => {
-    if (Platform.OS === "android" && !androidBlur) {
-      return null
-    }
-    if (Platform.OS === "android") {
-      return (
-        <MaskedView
-          style={{position: "absolute", left: 0, right: 0, top: 0, height: insets.top * 2, zIndex: 10, pointerEvents: "none"}}
-          maskElement={
-            <LinearGradient
-              colors={["black", "transparent"]}
-              locations={[0.4, 1]}
-              start={{x: 0, y: 0}}
-              end={{x: 0, y: 1}}
-              style={{position: "absolute", left: 0, right: 0, top: 0, bottom: 0}}
-              pointerEvents="none"
-            />
-          }>
-          <BlurView
-            intensity={20}
-            className="absolute inset-0"
-            blurTarget={blurTargetRef}
-            blurMethod="dimezisBlurViewSdk31Plus"
-          />
-        </MaskedView>
-      )
-    }
+  if (!defaultWearable) {
     return (
-      <BlurView
-        className="absolute inset-0 z-10 w-full"
-        style={{height: insets.top}}
-        intensity={20}
-        blurReductionFactor={7}
-        blurTarget={blurTargetRef}
-        blurMethod="dimezisBlurViewSdk31Plus"
-      />
+      <Screen preset="fixed" className="px-0" KeyboardAvoidingViewProps={{enabled: false}}>
+        <View style={{paddingTop: insets.top + 16, paddingHorizontal: 16}}>
+          <View style={{flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 24}}>
+            <Text style={{fontSize: 22, fontWeight: "700", color: "#FFF"}}>Even G1 Hebrew</Text>
+            <View style={{flexDirection: "row", gap: 12}}>
+              <TouchableOpacity onPress={() => push("/miniapps/settings/notifications")}>
+                <Icon name="bell" size={22} color="#999" />
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => push("/miniapps/settings/main")}>
+                <Icon name="settings" size={22} color="#999" />
+              </TouchableOpacity>
+            </View>
+          </View>
+          <PairGlassesCard />
+        </View>
+      </Screen>
     )
   }
 
   return (
-    <>
-      <Screen preset="fixed" className={`${appSwitcherUi ? "px-0" : ""}`} KeyboardAvoidingViewProps={{enabled: false}}>
-        {appSwitcherUi && renderTopPadding()}
-        <BlurTargetView ref={blurTargetRef} style={{flex: 1}}>
-          {appSwitcherUi && <CustomBackground />}
-          {!appSwitcherUi && (
-            <Header
-              leftTx="home:title"
-              RightActionComponent={
-                <View className="flex-row items-center flex-1 justify-end">
-                  <WebsocketStatus />
-                  <NonProdWarning />
-                  <View className="w-2" />
-                  <MentraLogoStandalone />
+    <Screen preset="fixed" className="px-0" KeyboardAvoidingViewProps={{enabled: false}}>
+      <ScrollView
+        contentContainerStyle={{paddingBottom: 100}}
+        showsVerticalScrollIndicator={false}
+        style={{flex: 1}}>
+        <View style={{paddingTop: insets.top + 8, paddingHorizontal: 16}}>
+          {debugCoreStatusBarEnabled && <CoreStatusBar />}
+
+          {/* Header */}
+          <View style={{flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16}}>
+            <Text style={{fontSize: 20, fontWeight: "700", color: "#FFF"}}>Even Realities</Text>
+            <View style={{flexDirection: "row", gap: 12, alignItems: "center"}}>
+              <TouchableOpacity onPress={() => push("/miniapps/settings/notifications")}>
+                <View style={{position: "relative"}}>
+                  <Icon name="bell" size={22} color="#999" />
+                  <View style={{
+                    position: "absolute", top: -4, right: -6,
+                    backgroundColor: "#FF4444", borderRadius: 8,
+                    minWidth: 16, height: 16, alignItems: "center", justifyContent: "center",
+                  }}>
+                    <Text style={{color: "#FFF", fontSize: 10, fontWeight: "700"}}>2</Text>
+                  </View>
                 </View>
-              }
-            />
-          )}
-
-          {/* {appSwitcherUi && (
-        <View className="px-6 flex-row">
-          <WebsocketStatus />
-          <NonProdWarning />
-        </View>
-      )} */}
-
-          {/* {appSwitcherUi && renderTopPadding()} */}
-
-          <ScrollView
-            contentInsetAdjustmentBehavior="automatic"
-            showsVerticalScrollIndicator={false}
-            contentContainerClassName={`${appSwitcherUi ? "px-6" : ""}`}
-            contentContainerStyle={{flexGrow: 1}}
-            scrollEventThrottle={16}>
-            {appSwitcherUi && Platform.OS === "android" && androidBlur && <View style={{paddingTop: insets.top}} />}
-            {appSwitcherUi && Platform.OS === "android" && !androidBlur && <View style={{paddingTop: insets.top}} />}
-            <View className="h-4" />
-            {renderContent()}
-            <View className="h-4" />
-            {!appSwitcherUi && <IncompatibleApps />}
-            {/* spacer for scrolling to the bottom of the screen */}
-            {/* {appSwitcherUi && <View className="h-25" />} */}
-          </ScrollView>
-        </BlurTargetView>
-        {/* <View className="h-3 absolute bottom-0 w-screen bg-red-500 z-10" /> */}
-        {appSwitcherUi && (
-          <View className="px-6">
-            <View className="">
-              <AppSwitcherButton
-                swipeProgress={swipeProgress}
-                onGridButtonPress={handleGridButtonPress}
-                blurTargetRef={blurTargetRef}
-              />
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => push("/miniapps/settings/main")}>
+                <Icon name="settings" size={22} color="#999" />
+              </TouchableOpacity>
             </View>
           </View>
-        )}
-        {appSwitcherUi && <AppSwitcher swipeProgress={swipeProgress} blurTargetRef={blurTargetRef} />}
-      </Screen>
-      {appSwitcherUi && <AllAppsGridSheet bottomSheetRef={bottomSheetRef} />}
-    </>
+
+          {/* Glasses Mirror Preview */}
+          <View style={{
+            backgroundColor: "#000",
+            borderRadius: 12,
+            padding: 16,
+            marginBottom: TILE_GAP,
+            minHeight: 160,
+          }}>
+            <View style={{
+              borderWidth: 1,
+              borderColor: "#333",
+              borderRadius: 8,
+              padding: 12,
+              minHeight: 100,
+              justifyContent: "center",
+            }}>
+              {glassesConnected && glassesFullyBooted ? (
+                <View>
+                  <View style={{flexDirection: "row", justifyContent: "space-between"}}>
+                    <View>
+                      <Text style={{color: "#4ADE80", fontSize: 10}}>
+                        {new Date().toLocaleDateString("en-US", {weekday: "short", month: "2-digit", day: "2-digit"})}
+                      </Text>
+                      <Text style={{color: "#4ADE80", fontSize: 28, fontWeight: "700", marginTop: 2}}>
+                        {new Date().toLocaleTimeString("en-US", {hour: "2-digit", minute: "2-digit", hour12: false})}
+                      </Text>
+                      <View style={{flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4}}>
+                        <Text style={{color: "#4ADE80", fontSize: 10}}>No Data Selected</Text>
+                      </View>
+                    </View>
+                    <View style={{
+                      width: 140, height: 80,
+                      borderWidth: 1, borderColor: "#4ADE8040",
+                      borderRadius: 4, justifyContent: "center", alignItems: "center",
+                    }}>
+                      <Text style={{color: "#4ADE8060", fontSize: 10}}>Dashboard Widget</Text>
+                    </View>
+                  </View>
+                </View>
+              ) : (
+                <View style={{alignItems: "center"}}>
+                  <Text style={{color: "#555", fontSize: 12}}>
+                    {isSearching ? "Connecting to glasses..." : "Glasses not connected"}
+                  </Text>
+                </View>
+              )}
+            </View>
+            {/* Distance / Height sliders mock */}
+            <View style={{flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 8}}>
+              <View style={{flexDirection: "row", alignItems: "center", gap: 6}}>
+                <Text style={{color: "#666", fontSize: 10}}>Distance</Text>
+                <Text style={{color: "#999", fontSize: 10}}>2m</Text>
+                <View style={{flexDirection: "row", gap: 2}}>
+                  {Array.from({length: 10}).map((_, i) => (
+                    <View key={i} style={{
+                      width: 6, height: 6, borderRadius: 1,
+                      backgroundColor: i < 5 ? "#555" : "#333",
+                    }} />
+                  ))}
+                </View>
+              </View>
+              <TouchableOpacity onPress={() => push("/miniapps/mirror/mirror")}>
+                <Icon name="glasses" size={18} color="#FEF991" />
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* 2-Column Feature Grid */}
+          <View style={{flexDirection: "row", flexWrap: "wrap", gap: TILE_GAP}}>
+            {/* My G1 - Device tile */}
+            <FeatureTile icon="glasses" label="" onPress={() => push("/miniapps/settings/glasses")} height={130}>
+              <View>
+                <View style={{flexDirection: "row", alignItems: "center", gap: 8}}>
+                  <Text style={{color: "#E8E8E8", fontSize: 15, fontWeight: "600"}}>My G1</Text>
+                  {glassesConnected && batteryLevel >= 0 && (
+                    <View style={{flexDirection: "row", alignItems: "center", gap: 4}}>
+                      <Text style={{color: "#999", fontSize: 13}}>{batteryLevel}%</Text>
+                      <Icon name={batteryIcon} size={16} color="#999" />
+                    </View>
+                  )}
+                </View>
+              </View>
+              <View style={{alignItems: "center", paddingVertical: 4}}>
+                {getCurrentGlassesImage() && (
+                  <Image source={getCurrentGlassesImage()} style={{width: 120, height: 50, resizeMode: "contain"}} />
+                )}
+              </View>
+            </FeatureTile>
+
+            {/* Right column - Brightness + Silent Mode */}
+            <View style={{width: TILE_WIDTH, gap: TILE_GAP}}>
+              {/* Brightness */}
+              <TouchableOpacity
+                onPress={() => push("/miniapps/settings/glasses")}
+                activeOpacity={0.7}
+                style={{
+                  height: (130 - TILE_GAP) / 2,
+                  backgroundColor: "#2C2C2E",
+                  borderRadius: 12,
+                  padding: 12,
+                  justifyContent: "center",
+                  alignItems: "center",
+                }}>
+                <Icon name="brightness-half" size={22} color="#999" />
+              </TouchableOpacity>
+
+              {/* Silent Mode */}
+              <TouchableOpacity
+                onPress={() => {
+                  setSilentMode(!silentMode)
+                  CoreModule.toggleSilentMode?.()?.catch(() => {})
+                }}
+                activeOpacity={0.7}
+                style={{
+                  height: (130 - TILE_GAP) / 2,
+                  backgroundColor: silentMode ? "#3A3820" : "#2C2C2E",
+                  borderRadius: 12,
+                  padding: 12,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 8,
+                }}>
+                <Icon name="moon" size={18} color={silentMode ? "#FEF991" : "#999"} />
+                <Text style={{color: silentMode ? "#FEF991" : "#999", fontSize: 13}}>Silent Mode</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* QuickNote */}
+            <FeatureTile icon="file-text" label="QuickNote" onPress={() => {
+              push("/applet/local", {packageName: "com.mentra.notes"})
+            }} />
+
+            {/* Translate */}
+            <FeatureTile icon="language" label="Translate" onPress={() => {
+              push("/applet/local", {packageName: "com.mentra.translate"})
+            }}>
+              <View style={{flexDirection: "row", alignItems: "center", gap: 6}}>
+                <Text style={{color: "#999", fontSize: 18}}>A</Text>
+                <Icon name="arrow-right" size={14} color="#666" />
+                <Text style={{color: "#999", fontSize: 18, fontFamily: Platform.OS === "android" ? "serif" : undefined}}>
+                  {"\u05D0"}
+                </Text>
+              </View>
+              <Text style={{color: "#E8E8E8", fontSize: 14, fontWeight: "500"}}>Translate</Text>
+            </FeatureTile>
+
+            {/* Navigate */}
+            <FeatureTile icon="map-pin" label="Navigate" onPress={() => push("/miniapps/settings/navigation-config")}>
+              <Icon name="locate" size={24} color="#999" />
+              <Text style={{color: "#E8E8E8", fontSize: 14, fontWeight: "500"}}>Navigate</Text>
+            </FeatureTile>
+
+            {/* Teleprompt */}
+            <FeatureTile icon="align-left" label="Teleprompt" onPress={() => {
+              push("/applet/local", {packageName: "com.mentra.teleprompter"})
+            }}>
+              <Icon name="menu" size={24} color="#999" />
+              <Text style={{color: "#E8E8E8", fontSize: 14, fontWeight: "500"}}>Teleprompt</Text>
+            </FeatureTile>
+
+            {/* AI Assistant */}
+            <FeatureTile icon="world-download" label="AI Assistant" onPress={() => push("/miniapps/settings/ai-config")} accentColor="#FEF991">
+              <View>
+                <Icon name="world-download" size={24} color="#FEF991" />
+              </View>
+              <Text style={{color: "#E8E8E8", fontSize: 14, fontWeight: "500"}}>AI Assistant</Text>
+            </FeatureTile>
+
+            {/* Transcribe */}
+            <FeatureTile icon="microphone" label="Transcribe" onPress={() => {
+              push("/applet/local", {packageName: "com.mentra.captions"})
+            }}>
+              <Icon name="microphone" size={24} color="#999" />
+              <Text style={{color: "#E8E8E8", fontSize: 14, fontWeight: "500"}}>Transcribe</Text>
+            </FeatureTile>
+
+            {/* Dashboard Config */}
+            <FeatureTile icon="layout-dashboard" label="Dashboard" onPress={() => push("/miniapps/settings/dashboard-config")} wide>
+              <View style={{flexDirection: "row", alignItems: "center", justifyContent: "space-between"}}>
+                <View style={{flexDirection: "row", alignItems: "center", gap: 10}}>
+                  <Icon name="layout-dashboard" size={24} color="#FEF991" />
+                  <View>
+                    <Text style={{color: "#E8E8E8", fontSize: 15, fontWeight: "600"}}>Dashboard Settings</Text>
+                    <Text style={{color: "#666", fontSize: 12, marginTop: 2}}>Configure widgets, stocks, weather</Text>
+                  </View>
+                </View>
+                <Icon name="chevron-right" size={20} color="#555" />
+              </View>
+            </FeatureTile>
+          </View>
+
+          {/* More Apps section */}
+          <View style={{marginTop: 16}}>
+            <AppsGrid />
+          </View>
+        </View>
+      </ScrollView>
+    </Screen>
   )
 }

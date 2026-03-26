@@ -59,10 +59,10 @@ export default function InitScreen() {
   // Helper Functions
   const getLocalVersion = (): string | null => {
     try {
-      return process.env.EXPO_PUBLIC_MENTRAOS_VERSION || null
+      return process.env.EXPO_PUBLIC_MENTRAOS_VERSION || "99.0.0"
     } catch (error) {
       console.error("Error getting local version:", error)
-      return null
+      return "99.0.0"
     }
   }
 

@@ -1141,8 +1141,10 @@ public class G1 extends SGCManager {
                 return;
             }
 
-            // Check if G1 arm
-            if (name == null || !name.contains("Even G1_")) {
+            // Check if G1 arm - match both "Even G1_..." and bare "G1_XX_L/R_XXXXX" format
+            if (name == null) return;
+            boolean isG1Name = name.contains("Even G1_") || (name.matches(".*G\\d+.*") && name.split("_").length == 4);
+            if (!isG1Name) {
                 return;
             }
 
@@ -2522,23 +2524,49 @@ public class G1 extends SGCManager {
                 .build();
 
         // Create a modern ScanCallback instead of the deprecated LeScanCallback
+        Set<String> loggedNames = new HashSet<>();
+        final int[] totalResults = {0};
         final ScanCallback bleScanCallback = new ScanCallback() {
             @Override
             public void onScanResult(int callbackType, ScanResult result) {
+                totalResults[0]++;
                 BluetoothDevice device = result.getDevice();
                 String name = device.getName();
-                if (name != null && name.contains("Even G1_") && name.contains("_L_")) {
-                    synchronized (foundDeviceNames) {
-                        if (!foundDeviceNames.contains(name)) {
-                            foundDeviceNames.add(name);
-                            Bridge.log("Found smart glasses: " + name);
-                            String adjustedName = parsePairingIdFromDeviceName(name);
-                            // If parsing failed, use the full name as fallback
-                            if (adjustedName == null) {
-                                adjustedName = name;
-                                Bridge.log("G1: Failed to parse device ID from name: " + name);
+                String scanName = result.getScanRecord() != null ? result.getScanRecord().getDeviceName() : null;
+                String effectiveName = name != null ? name : scanName;
+
+                // Log every unique named device
+                if (effectiveName != null && !loggedNames.contains(effectiveName)) {
+                    loggedNames.add(effectiveName);
+                    Log.d(TAG, "SCAN DEVICE: '" + effectiveName + "' addr=" + device.getAddress());
+                }
+
+                // Log scan result count periodically
+                if (totalResults[0] % 50 == 1) {
+                    Log.d(TAG, "SCAN progress: " + totalResults[0] + " results, " + loggedNames.size() + " named devices so far");
+                }
+
+                if (effectiveName == null) return;
+
+                // Match using same pattern as EvenDemoApp: regex G\d+ and 4 underscore-separated parts
+                boolean isG1 = effectiveName.matches(".*G\\d+.*") && effectiveName.split("_").length == 4;
+                // Also match the MentraOS format "Even G1_..."
+                boolean isEvenG1 = effectiveName.contains("Even G1_");
+
+                if (isG1 || isEvenG1) {
+                    Log.d(TAG, "MATCHED G1 DEVICE: '" + effectiveName + "' addr=" + device.getAddress());
+                    if (effectiveName.contains("_L_")) {
+                        synchronized (foundDeviceNames) {
+                            if (!foundDeviceNames.contains(effectiveName)) {
+                                foundDeviceNames.add(effectiveName);
+                                Bridge.log("Found smart glasses: " + effectiveName);
+                                String adjustedName = parsePairingIdFromDeviceName(effectiveName);
+                                if (adjustedName == null) {
+                                    adjustedName = effectiveName;
+                                    Log.w(TAG, "Failed to parse device ID from name: " + effectiveName);
+                                }
+                                Bridge.sendDiscoveredDevice("Even Realities G1", adjustedName);
                             }
-                            Bridge.sendDiscoveredDevice("Even Realities G1", adjustedName);
                         }
                     }
                 }
@@ -2546,30 +2574,30 @@ public class G1 extends SGCManager {
 
             @Override
             public void onBatchScanResults(List<ScanResult> results) {
-                // If needed, handle batch results here
+                Log.d(TAG, "BATCH scan results: " + results.size());
             }
 
             @Override
             public void onScanFailed(int errorCode) {
-                Log.e(TAG, "BLE scan failed with code: " + errorCode);
+                Log.e(TAG, "BLE SCAN FAILED with code: " + errorCode);
             }
         };
 
         // Start scanning
         scanner.startScan(filters, settings, bleScanCallback);
-        Bridge.log("G1: Started scanning for smart glasses with BluetoothLeScanner...");
+        Log.d(TAG, "findCompatibleDevices: Started BLE scan for G1 glasses...");
 
-        // Stop scanning after 10 seconds (adjust as needed)
+        // Stop scanning after 30 seconds to give glasses more time to advertise
         findCompatibleDevicesHandler.postDelayed(() -> {
             scanner.stopScan(bleScanCallback);
             isScanningForCompatibleDevices = false;
-            Bridge.log("G1: Stopped scanning for smart glasses.");
+            Log.d(TAG, "findCompatibleDevices: Stopped scanning. Found " + loggedNames.size() + " named devices total.");
             // EventBus.getDefault().post(
             // new GlassesBluetoothSearchStopEvent(
             // smartGlassesDevice.deviceModelName
             // )
             // );
-        }, 10000);
+        }, 30000);
     }
 
     private void sendWhiteListCommand(int delay) {

@@ -1,38 +1,38 @@
 import {getAllColors} from "./colorTools"
 
 const palette = {
-  // Neutrals
+  // Neutrals - Even Realities dark aesthetic
   neutral900: "#FFFFFF",
-  neutral800: "#F4F2F1",
-  neutral700: "#D7CEC9",
-  neutral600: "#B6ACA6",
-  neutral500: "#978F8A",
-  neutral400: "#564E4A",
-  neutral300: "#3C3836",
-  neutral200: "#222222",
-  neutral100: "#171717",
+  neutral800: "#E8E8E8",
+  neutral700: "#B0B0B0",
+  neutral600: "#8A8A8A",
+  neutral500: "#666666",
+  neutral400: "#444444",
+  neutral300: "#363636",
+  neutral200: "#2C2C2E",
+  neutral100: "#1C1C1E",
 
-  // Primary
-  primary900: "#D8C0E7",
-  primary800: "#C4B0EE",
-  primary700: "#B0B9FF",
-  primary600: "#A090E6",
-  primary500: "#36DD88",
-  primary400: "#6054D6",
-  primary300: "#4040CE",
-  primary200: "#202761",
-  primary100: "#161C47",
+  // Primary - Yellow accent from Even app
+  primary900: "#FFFDE0",
+  primary800: "#FFF9B0",
+  primary700: "#FEF991",
+  primary600: "#FEF680",
+  primary500: "#FEF991",
+  primary400: "#E8E080",
+  primary300: "#D0C860",
+  primary200: "#3A3820",
+  primary100: "#2A2810",
 
   // Secondary
-  secondary900: "#F0F0F5",
-  secondary800: "#E6E7F0",
-  secondary700: "#DCDDE9",
-  secondary600: "#CCD0E0",
-  secondary500: "#BCC0D6",
-  secondary400: "#A6ABCC",
-  secondary300: "#9196B9",
-  secondary200: "#626894",
-  secondary100: "#41476E",
+  secondary900: "#F0F0F0",
+  secondary800: "#E0E0E0",
+  secondary700: "#D0D0D0",
+  secondary600: "#C0C0C0",
+  secondary500: "#A0A0A0",
+  secondary400: "#808080",
+  secondary300: "#606060",
+  secondary200: "#404040",
+  secondary100: "#303030",
 
   // Accent
   accent900: "#FFF8F0",
@@ -47,11 +47,11 @@ const palette = {
 
   // Angry/Error
   angry100: "#F2D6CD",
-  angry500: "#C03403",
-  angry600: "#FE98EB",
+  angry500: "#FF4444",
+  angry600: "#FF6B6B",
 
   // Success
-  success500: "#E8F5E8",
+  success500: "#4CAF50",
   success100: "#4CAF50",
 
   // Pure colors
@@ -59,24 +59,24 @@ const palette = {
   white: "#FFFFFF",
   transparent: "rgba(0, 0, 0, 0)",
 
-  // Additional unique colors
-  darkBlue1: "#090A14",
-  darkBlue2: "#080D33",
-  darkBlue3: "#030514",
-  darkBlue4: "#1D1D45",
-  darkBlue5: "#0F1861",
-  purpleBlue1: "#4340D3",
-  purpleBlue2: "#06114D",
-  purpleBlue3: "#7B79FF",
-  purpleBlue4: "#7674FB",
-  purpleGray1: "#565E8C",
-  purpleGray2: "#747CAB",
-  purpleGray3: "#898FB2",
-  lightPurple1: "#D5D8F5",
-  lightPurple2: "#ABAAFF",
-  darkPurple1: "#474794",
-  darkPurple2: "#141434",
-  lightText: "#F9F8FE",
+  // Even-style unique colors
+  darkBlue1: "#1C1C1E",
+  darkBlue2: "#141414",
+  darkBlue3: "#0A0A0A",
+  darkBlue4: "#2C2C2E",
+  darkBlue5: "#363636",
+  purpleBlue1: "#FEF991",
+  purpleBlue2: "#3A3820",
+  purpleBlue3: "#FEF991",
+  purpleBlue4: "#FEF991",
+  purpleGray1: "#555555",
+  purpleGray2: "#777777",
+  purpleGray3: "#999999",
+  lightPurple1: "#D5D5D5",
+  lightPurple2: "#FEF991",
+  darkPurple1: "#3A3A3C",
+  darkPurple2: "#1C1C1E",
+  lightText: "#F5F5F5",
   darkGray: "#121212",
   modalDark: "#1c1c1c",
   warningPink: "rgba(254, 152, 235, 0.2)",
@@ -85,12 +85,12 @@ const palette = {
 } as const
 
 const unique = {
-  backgroundStart: "#090A14",
-  backgroundEnd: "#080D33",
+  backgroundStart: "#1C1C1E",
+  backgroundEnd: "#1C1C1E",
 
-  // Switch/toggle states
+  // Switch/toggle states - yellow accent
   switchTrackOff: palette.purpleGray1,
-  switchTrackOn: palette.purpleBlue4,
+  switchTrackOn: palette.primary500,
   switchThumb: palette.neutral100,
   switchThumbOn: palette.white,
   switchThumbOff: palette.lightPurple1,

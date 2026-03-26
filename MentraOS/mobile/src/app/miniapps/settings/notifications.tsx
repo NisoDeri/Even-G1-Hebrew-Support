@@ -116,19 +116,18 @@ export default function NotificationSettingsScreen() {
           flexDirection: "row",
           alignItems: "center",
           height: ITEM_HEIGHT,
-          paddingHorizontal: theme.spacing.s4,
-          backgroundColor: theme.colors.card,
-          borderBottomWidth: 1,
-          borderBottomColor: theme.colors.border,
+          paddingHorizontal: 16,
+          backgroundColor: "#2C2C2E",
+          borderBottomWidth: 0.5,
+          borderBottomColor: "#333",
         }}>
-        {/* App Icon - Fixed dimensions */}
         <View
           style={{
             width: 36,
             height: 36,
-            marginRight: theme.spacing.s4,
+            marginRight: 12,
             borderRadius: 8,
-            backgroundColor: theme.colors.primary_foreground,
+            backgroundColor: "#1C1C1E",
             alignItems: "center",
             justifyContent: "center",
             overflow: "hidden",
@@ -140,26 +139,24 @@ export default function NotificationSettingsScreen() {
               resizeMode="contain"
             />
           ) : (
-            <Text style={{fontSize: 16, color: theme.colors.textDim, fontWeight: "600"}}>
+            <Text style={{fontSize: 16, color: "#888", fontWeight: "600"}}>
               {item.appName.charAt(0).toUpperCase()}
             </Text>
           )}
         </View>
 
-        {/* App Info - Flex to fill space */}
-        <View style={{flex: 1, marginRight: theme.spacing.s3, justifyContent: "center"}}>
+        <View style={{flex: 1, marginRight: 12, justifyContent: "center"}}>
           <Text
             style={{
               fontSize: 14,
               fontWeight: "500",
-              color: theme.colors.text,
+              color: "#E8E8E8",
             }}
             numberOfLines={1}>
             {item.appName}
           </Text>
         </View>
 
-        {/* Toggle Switch - Fixed position */}
         <Switch value={!item.isBlocked} onValueChange={() => toggleApp(item.packageName, item.isBlocked)} />
       </View>
     ),
@@ -227,60 +224,34 @@ export default function NotificationSettingsScreen() {
   }
 
   return (
-    <Screen preset="fixed">
-      <Header title="Notification Settings" leftIcon="chevron-left" onLeftPress={goBack} />
+    <Screen preset="fixed" className="px-0">
+      <Header title="Notifications" leftIcon="chevron-left" onLeftPress={goBack} />
 
-      {/* Explanatory Text */}
-      <View
-        style={{
-          paddingHorizontal: theme.spacing.s4,
-          paddingVertical: theme.spacing.s3,
-        }}>
-        <Text
-          style={{
-            fontSize: 13,
-            color: theme.colors.textDim,
-            lineHeight: 18,
-            marginBottom: theme.spacing.s2,
-          }}>
-          Control which apps can send notifications to MentraOS. When enabled, notifications from these apps will be
-          available to MentraOS.
+      <View style={{paddingHorizontal: 16, paddingVertical: 10}}>
+        <Text style={{fontSize: 13, color: "#888", lineHeight: 18, marginBottom: 8}}>
+          Control which apps can send notifications to your glasses. Hebrew content is automatically rendered as bitmaps.
         </Text>
       </View>
 
-      {/* Search Bar */}
-      <View
-        style={{
-          paddingHorizontal: theme.spacing.s4,
-          paddingBottom: theme.spacing.s3,
-        }}>
+      <View style={{paddingHorizontal: 16, paddingBottom: 10}}>
         <TextInput
           placeholder="Search apps..."
-          placeholderTextColor={theme.colors.textDim}
+          placeholderTextColor="#555"
           value={searchQuery}
           onChangeText={setSearchQuery}
           style={{
-            // backgroundColor: theme.colors.card,
-            borderRadius: theme.spacing.s3,
-            paddingHorizontal: theme.spacing.s4,
-            paddingVertical: theme.spacing.s2,
+            backgroundColor: "#2C2C2E",
+            borderRadius: 10,
+            paddingHorizontal: 14,
+            paddingVertical: 10,
             fontSize: 15,
-            color: theme.colors.text,
-            borderWidth: 1,
-            borderColor: theme.colors.border,
+            color: "#E8E8E8",
           }}
         />
       </View>
 
-      {/* Stats */}
-      <View
-        style={{
-          paddingHorizontal: theme.spacing.s4,
-          paddingVertical: theme.spacing.s2,
-          borderBottomWidth: 1,
-          borderBottomColor: theme.colors.border,
-        }}>
-        <Text style={{fontSize: 12, color: theme.colors.textDim, fontWeight: "500"}}>
+      <View style={{paddingHorizontal: 16, paddingVertical: 8, borderBottomWidth: 0.5, borderBottomColor: "#333"}}>
+        <Text style={{fontSize: 12, color: "#888", fontWeight: "500"}}>
           {filteredApps.filter((app) => !app.isBlocked).length} of {filteredApps.length} apps enabled
         </Text>
       </View>

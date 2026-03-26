@@ -19,29 +19,21 @@ export default function Layout() {
   const [appSwitcherUi] = useSetting(SETTINGS.app_switcher_ui.key)
 
   function TabButton({iconName, iconNameFilled, isFocused, label, ...props}: TabButtonProps) {
-    let iconColor = isFocused ? theme.colors.primary_foreground : theme.colors.muted_foreground
-    let iconBgColor = "transparent"
-    if (iconName === "house") {
-      iconColor = isFocused ? theme.colors.primary : theme.colors.muted_foreground
-      iconBgColor = theme.colors.primary_foreground
-    }
-    if (iconName === "shopping-bag") {
-      if (isFocused) {
-        iconColor = theme.colors.primary
-        iconBgColor = theme.colors.primary_foreground
-      }
-    }
-    const textColor = isFocused ? theme.colors.secondary_foreground : theme.colors.muted_foreground
-    const bottomBarColor = theme.colors.primary_foreground + "01"
-    const backgroundColor = isFocused ? theme.colors.primary : bottomBarColor
     const displayIcon = isFocused ? iconNameFilled : iconName
+    const activeColor = "#FEF991"
+    const inactiveColor = "#666"
+    const iconColor = isFocused ? activeColor : inactiveColor
+    const textColor = isFocused ? activeColor : inactiveColor
+
     return (
       <Pressable
         {...props}
         className="flex-col flex-1 gap-1 justify-between items-center"
         style={{marginBottom: bottom}}>
-        <View className="px-3 py-1 rounded-2xl" style={{backgroundColor: backgroundColor}}>
-          <Icon name={displayIcon} size={24} color={iconColor} backgroundColor={iconBgColor} />
+        <View
+          className="px-3 py-1 rounded-2xl"
+          style={{backgroundColor: isFocused ? "#3A382020" : "transparent"}}>
+          <Icon name={displayIcon} size={24} color={iconColor} />
         </View>
         <Text text={label} className="text-sm font-medium" style={{color: textColor}} />
       </Pressable>
@@ -62,7 +54,7 @@ export default function Layout() {
   return (
     <Tabs>
       <TabSlot />
-      <TabList className="w-full pt-3 px-4 bg-primary-foreground">
+      <TabList className="w-full pt-3 px-4" style={{backgroundColor: "#1C1C1E", borderTopWidth: 0.5, borderTopColor: "#333"}}>
         <TabTrigger name="home" href="/home" asChild>
           <TabButton iconName="house" iconNameFilled="house-filled" label={translate("navigation:home")} />
         </TabTrigger>

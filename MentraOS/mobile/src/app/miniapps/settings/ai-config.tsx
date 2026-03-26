@@ -1,17 +1,28 @@
 import CoreModule from "core"
 import {useState, useEffect} from "react"
-import {View, ScrollView, TextInput, Pressable, Platform, FlatList} from "react-native"
+import {View, ScrollView, TextInput, Platform, TouchableOpacity, Dimensions} from "react-native"
 import Toast from "react-native-toast-message"
 
-import {Screen, Text, Header, Switch} from "@/components/ignite"
+import {Screen, Text, Header, Icon, Switch} from "@/components/ignite"
 import {useNavigationHistory} from "@/contexts/NavigationHistoryContext"
 import {useAppTheme} from "@/contexts/ThemeContext"
 import {SETTINGS, useSetting} from "@/stores/settings"
+import {ThemedSlider} from "@/components/settings/ThemedSlider"
+
+const {width: SCREEN_WIDTH} = Dimensions.get("window")
 
 const PROVIDERS = [
-  {id: "gemini", label: "Google Gemini (free)", desc: "Gemini 2.5 Flash -- 10 RPM free tier"},
-  {id: "groq", label: "Groq / Llama 3.3 (free)", desc: "Llama 3.3 70B -- 30 RPM free tier"},
+  {id: "gemini", label: "Google Gemini", desc: "Gemini 2.5 Flash -- free tier"},
+  {id: "groq", label: "Groq / Llama 3.3", desc: "Llama 3.3 70B -- free tier"},
 ]
+
+function SectionHeader({title}: {title: string}) {
+  return (
+    <Text style={{color: "#888", fontSize: 13, fontWeight: "500", marginBottom: 8, marginTop: 20, marginLeft: 4}}>
+      {title}
+    </Text>
+  )
+}
 
 export default function AIConfigScreen() {
   const {theme} = useAppTheme()
@@ -25,6 +36,8 @@ export default function AIConfigScreen() {
   const [isActive, setIsActive] = useState(false)
   const [queryText, setQueryText] = useState("")
   const [history, setHistory] = useState<Array<{role: string; content: string}>>([])
+  const [voiceWakeUp, setVoiceWakeUp] = useState(false)
+  const [readingSpeed, setReadingSpeed] = useState(200)
 
   useEffect(() => {
     checkActiveState()
@@ -43,11 +56,8 @@ export default function AIConfigScreen() {
 
   const toggleAI = async (value: boolean) => {
     try {
-      if (value) {
-        await CoreModule.activateAI()
-      } else {
-        await CoreModule.deactivateAI()
-      }
+      if (value) await CoreModule.activateAI()
+      else await CoreModule.deactivateAI()
       setIsActive(value)
       setAiEnabled(value)
       Toast.show({type: value ? "success" : "info", text1: value ? "AI activated" : "AI deactivated"})
@@ -61,13 +71,6 @@ export default function AIConfigScreen() {
     try {
       await CoreModule.setAIProvider(id)
       Toast.show({type: "success", text1: `Provider set to ${id}`})
-    } catch {}
-  }
-
-  const saveApiKey = async (key: string) => {
-    setApiKey(key)
-    try {
-      await CoreModule.setAIApiKey(key)
     } catch {}
   }
 
@@ -97,9 +100,9 @@ export default function AIConfigScreen() {
   if (Platform.OS === "ios") {
     return (
       <Screen preset="fixed">
-        <Header title="AI Assistant" leftIcon="chevron-left" onLeftPress={goBack} />
+        <Header title="Even AI" leftIcon="chevron-left" onLeftPress={goBack} />
         <View style={{flex: 1, justifyContent: "center", alignItems: "center", padding: 24}}>
-          <Text style={{fontSize: 16, color: theme.colors.textDim, textAlign: "center"}}>
+          <Text style={{fontSize: 16, color: "#888", textAlign: "center"}}>
             AI assistant requires Android with Even Realities G1 glasses.
           </Text>
         </View>
@@ -107,186 +110,216 @@ export default function AIConfigScreen() {
     )
   }
 
-  const card = {
-    backgroundColor: theme.colors.card,
-    borderRadius: 12,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-  }
-
   return (
-    <Screen preset="scroll">
-      <Header title="AI Assistant" leftIcon="chevron-left" onLeftPress={goBack} />
+    <Screen preset="fixed" className="px-0">
+      <Header title="Even AI" leftIcon="chevron-left" onLeftPress={goBack} />
 
-      <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 16, gap: 16}}>
-        {/* Main Toggle */}
-        <View style={card}>
-          <View style={{flexDirection: "row", justifyContent: "space-between", alignItems: "center"}}>
-            <View style={{flex: 1, marginRight: 12}}>
-              <Text style={{fontSize: 16, fontWeight: "600", color: theme.colors.text}}>AI Assistant</Text>
-              <Text style={{fontSize: 13, color: theme.colors.textDim, marginTop: 4}}>
-                Long press left TouchBar on glasses to ask a question. Response displayed in Hebrew/English.
-              </Text>
-            </View>
-            <Switch value={isActive} onValueChange={toggleAI} />
-          </View>
-        </View>
-
-        {/* Provider Selection */}
-        <View style={card}>
-          <Text style={{fontSize: 14, fontWeight: "600", color: theme.colors.text, marginBottom: 8}}>LLM Provider</Text>
-          {PROVIDERS.map((p) => (
-            <Pressable
+      <ScrollView style={{flex: 1}} contentContainerStyle={{paddingHorizontal: 16, paddingBottom: 40}}>
+        {/* AI Engine Selection */}
+        <SectionHeader title="AI Engine" />
+        <View style={{backgroundColor: "#2C2C2E", borderRadius: 12, overflow: "hidden"}}>
+          {PROVIDERS.map((p, index) => (
+            <TouchableOpacity
               key={p.id}
               onPress={() => selectProvider(p.id)}
               style={{
                 flexDirection: "row",
                 alignItems: "center",
-                paddingVertical: 10,
-                borderTopWidth: 1,
-                borderTopColor: theme.colors.border,
+                justifyContent: "space-between",
+                paddingVertical: 16,
+                paddingHorizontal: 16,
+                borderBottomWidth: index < PROVIDERS.length - 1 ? 0.5 : 0,
+                borderBottomColor: "#333",
               }}>
-              <View
-                style={{
-                  width: 20,
-                  height: 20,
-                  borderRadius: 10,
-                  borderWidth: 2,
-                  borderColor: provider === p.id ? theme.colors.primary : theme.colors.muted_foreground,
-                  backgroundColor: provider === p.id ? theme.colors.primary : "transparent",
-                  marginRight: 10,
-                }}
-              />
-              <View style={{flex: 1}}>
-                <Text style={{fontSize: 14, color: theme.colors.text}}>{p.label}</Text>
-                <Text style={{fontSize: 11, color: theme.colors.textDim}}>{p.desc}</Text>
+              <View>
+                <Text style={{color: "#E8E8E8", fontSize: 15}}>{p.label}</Text>
+                <Text style={{color: "#666", fontSize: 11, marginTop: 2}}>{p.desc}</Text>
               </View>
-            </Pressable>
+              {provider === p.id ? (
+                <Icon name="check" size={20} color="#FEF991" />
+              ) : (
+                <View style={{width: 20, height: 20, borderRadius: 10, borderWidth: 1.5, borderColor: "#555"}} />
+              )}
+            </TouchableOpacity>
           ))}
         </View>
 
+        {/* Voice Wake Up */}
+        <SectionHeader title="Voice Wake Up (Beta)" />
+        <View style={{backgroundColor: "#2C2C2E", borderRadius: 12, overflow: "hidden"}}>
+          <View style={{
+            flexDirection: "row", justifyContent: "space-between", alignItems: "center",
+            paddingVertical: 14, paddingHorizontal: 16,
+          }}>
+            <Text style={{color: "#E8E8E8", fontSize: 15}}>"Hey Even"</Text>
+            <Switch value={voiceWakeUp} onValueChange={setVoiceWakeUp} />
+          </View>
+        </View>
+        <Text style={{fontSize: 12, color: "#666", marginTop: 6, marginLeft: 4, lineHeight: 18}}>
+          Say "Hey Even" when Dashboard is on to activate AI.{"\n"}
+          Voice wake-up can use more battery.
+        </Text>
+
+        {/* Reading Speed */}
+        <SectionHeader title="Reading Speed" />
+        <View style={{backgroundColor: "#2C2C2E", borderRadius: 12, padding: 16}}>
+          <View style={{flexDirection: "row", alignItems: "center", gap: 12}}>
+            <Icon name="clock" size={18} color="#888" />
+            <View style={{flex: 1, height: 40, justifyContent: "center"}}>
+              <View style={{
+                height: 3,
+                backgroundColor: "#444",
+                borderRadius: 2,
+                overflow: "hidden",
+              }}>
+                <View style={{
+                  height: 3,
+                  width: `${((readingSpeed - 50) / 450) * 100}%`,
+                  backgroundColor: "#FEF991",
+                  borderRadius: 2,
+                }} />
+              </View>
+            </View>
+            <Icon name="bolt" size={18} color="#888" />
+          </View>
+          <Text style={{color: "#888", fontSize: 12, marginTop: 6, textAlign: "center"}}>
+            Reading Speed: {readingSpeed} wpm
+          </Text>
+        </View>
+
         {/* API Key */}
-        <View style={card}>
-          <Text style={{fontSize: 14, fontWeight: "600", color: theme.colors.text, marginBottom: 4}}>API Key</Text>
-          <Text style={{fontSize: 12, color: theme.colors.textDim, marginBottom: 8}}>
+        <SectionHeader title="API Key" />
+        <View style={{backgroundColor: "#2C2C2E", borderRadius: 12, padding: 16}}>
+          <Text style={{fontSize: 12, color: "#666", marginBottom: 8}}>
             {provider === "gemini"
               ? "Get a free key at ai.google.dev"
               : "Get a free key at console.groq.com"}
           </Text>
           <TextInput
             value={typeof apiKey === "string" ? apiKey : ""}
-            onChangeText={saveApiKey}
+            onChangeText={(key) => {
+              setApiKey(key)
+              CoreModule.setAIApiKey(key).catch(() => {})
+            }}
             placeholder="Enter API key"
-            placeholderTextColor={theme.colors.muted_foreground}
+            placeholderTextColor="#555"
             secureTextEntry
             style={{
-              borderWidth: 1,
-              borderColor: theme.colors.border,
+              backgroundColor: "#1C1C1E",
               borderRadius: 8,
-              padding: 10,
+              padding: 12,
               fontSize: 14,
-              color: theme.colors.text,
+              color: "#E8E8E8",
             }}
           />
         </View>
 
         {/* System Prompt */}
-        <View style={card}>
-          <Text style={{fontSize: 14, fontWeight: "600", color: theme.colors.text, marginBottom: 8}}>
-            System Prompt
-          </Text>
+        <SectionHeader title="System Prompt" />
+        <View style={{backgroundColor: "#2C2C2E", borderRadius: 12, padding: 16}}>
           <TextInput
             value={typeof systemPrompt === "string" ? systemPrompt : ""}
             onChangeText={(v) => setSystemPrompt(v)}
             multiline
+            placeholder="Custom instructions for the AI..."
+            placeholderTextColor="#555"
             style={{
-              borderWidth: 1,
-              borderColor: theme.colors.border,
+              backgroundColor: "#1C1C1E",
               borderRadius: 8,
-              padding: 10,
+              padding: 12,
               fontSize: 13,
-              color: theme.colors.text,
+              color: "#E8E8E8",
               minHeight: 80,
+              textAlignVertical: "top",
             }}
           />
         </View>
 
-        {/* Test Query */}
-        <View style={card}>
-          <Text style={{fontSize: 14, fontWeight: "600", color: theme.colors.text, marginBottom: 8}}>
-            Test Query (from phone)
-          </Text>
+        {/* Test from Phone */}
+        <SectionHeader title="Test Query" />
+        <View style={{backgroundColor: "#2C2C2E", borderRadius: 12, padding: 16}}>
           <TextInput
             value={queryText}
             onChangeText={setQueryText}
             placeholder="Type a question..."
-            placeholderTextColor={theme.colors.muted_foreground}
+            placeholderTextColor="#555"
             style={{
-              borderWidth: 1,
-              borderColor: theme.colors.border,
+              backgroundColor: "#1C1C1E",
               borderRadius: 8,
-              padding: 10,
+              padding: 12,
               fontSize: 14,
-              color: theme.colors.text,
+              color: "#E8E8E8",
             }}
           />
-          <Pressable
+          <TouchableOpacity
             onPress={sendQuery}
             style={{
-              backgroundColor: theme.colors.primary,
+              backgroundColor: "#3A3820",
               borderRadius: 8,
-              padding: 10,
+              padding: 12,
               alignItems: "center",
-              marginTop: 8,
+              marginTop: 10,
             }}>
-            <Text style={{color: theme.colors.primary_foreground, fontWeight: "600"}}>Send to Glasses</Text>
-          </Pressable>
+            <Text style={{color: "#FEF991", fontWeight: "600"}}>Send to Glasses</Text>
+          </TouchableOpacity>
         </View>
 
         {/* Conversation History */}
-        <View style={card}>
-          <View style={{flexDirection: "row", justifyContent: "space-between", marginBottom: 8}}>
-            <Text style={{fontSize: 14, fontWeight: "600", color: theme.colors.text}}>
-              Conversation ({history.length})
-            </Text>
-            <Pressable onPress={clearHistory}>
-              <Text style={{fontSize: 12, color: theme.colors.primary}}>Clear</Text>
-            </Pressable>
-          </View>
+        <SectionHeader title={`Conversation (${history.length})`} />
+        <View style={{backgroundColor: "#2C2C2E", borderRadius: 12, overflow: "hidden"}}>
           {history.length === 0 ? (
-            <Text style={{fontSize: 12, color: theme.colors.textDim, fontStyle: "italic"}}>
-              No conversation yet. Use voice (long press left TouchBar) or text input above.
-            </Text>
+            <View style={{padding: 16}}>
+              <Text style={{fontSize: 12, color: "#666", fontStyle: "italic"}}>
+                No conversation yet. Use voice (long press left TouchBar) or text above.
+              </Text>
+            </View>
           ) : (
-            history.slice(-10).map((msg, i) => (
-              <View
-                key={i}
-                style={{
-                  paddingVertical: 6,
-                  borderTopWidth: i > 0 ? 1 : 0,
-                  borderTopColor: theme.colors.border,
+            <>
+              {history.slice(-6).map((msg, i) => (
+                <View key={i} style={{
+                  paddingVertical: 10, paddingHorizontal: 16,
+                  borderTopWidth: i > 0 ? 0.5 : 0,
+                  borderTopColor: "#333",
                 }}>
-                <Text style={{fontSize: 11, fontWeight: "600", color: msg.role === "user" ? theme.colors.primary : theme.colors.text}}>
-                  {msg.role === "user" ? "You" : "AI"}
-                </Text>
-                <Text style={{fontSize: 12, color: theme.colors.textDim}} numberOfLines={3}>
-                  {msg.content}
-                </Text>
-              </View>
-            ))
+                  <Text style={{
+                    fontSize: 11, fontWeight: "600",
+                    color: msg.role === "user" ? "#FEF991" : "#E8E8E8",
+                  }}>
+                    {msg.role === "user" ? "You" : "AI"}
+                  </Text>
+                  <Text style={{fontSize: 12, color: "#999", marginTop: 2}} numberOfLines={3}>
+                    {msg.content}
+                  </Text>
+                </View>
+              ))}
+              <TouchableOpacity onPress={clearHistory} style={{padding: 12, alignItems: "center"}}>
+                <Text style={{fontSize: 12, color: "#FF6B6B"}}>Clear History</Text>
+              </TouchableOpacity>
+            </>
           )}
         </View>
 
+        {/* AI Toggle */}
+        <View style={{marginTop: 20}}>
+          <View style={{
+            backgroundColor: "#2C2C2E", borderRadius: 12, overflow: "hidden",
+            flexDirection: "row", justifyContent: "space-between", alignItems: "center",
+            paddingVertical: 14, paddingHorizontal: 16,
+          }}>
+            <Text style={{color: "#E8E8E8", fontSize: 15}}>AI Active</Text>
+            <Switch value={isActive} onValueChange={toggleAI} />
+          </View>
+        </View>
+
         {/* Instructions */}
-        <View style={{padding: 4}}>
-          <Text style={{fontSize: 12, color: theme.colors.textDim, lineHeight: 18}}>
-            <Text style={{fontWeight: "600"}}>On the glasses:</Text>
-            {"\n"}{"\u2022"} Long press left TouchBar = start recording
-            {"\n"}{"\u2022"} Release = send to AI
-            {"\n"}{"\u2022"} Right tap = next page of response
-            {"\n"}{"\u2022"} Left tap = previous page
-            {"\n"}{"\u2022"} Double tap = exit AI view
+        <View style={{padding: 8, marginTop: 12}}>
+          <Text style={{fontSize: 12, color: "#666", lineHeight: 20}}>
+            <Text style={{fontWeight: "600", color: "#888"}}>On the glasses:</Text>
+            {"\n"}Long press left TouchBar = start recording
+            {"\n"}Release = send to AI
+            {"\n"}Right tap = next page of response
+            {"\n"}Left tap = previous page
+            {"\n"}Double tap = exit AI view
           </Text>
         </View>
       </ScrollView>

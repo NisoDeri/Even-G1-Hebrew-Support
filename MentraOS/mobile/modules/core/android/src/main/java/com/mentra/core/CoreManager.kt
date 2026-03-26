@@ -766,13 +766,45 @@ class CoreManager {
 
         when (currentViewState.layoutType) {
             "text_wall" -> {
-                sgc?.sendTextWall(currentViewState.text)
+                if (sgc is com.mentra.core.sgcs.G1 &&
+                    com.mentra.core.hebrew.HebrewTextRenderer.containsHebrew(currentViewState.text)) {
+                    val bmpData = com.mentra.core.hebrew.HebrewTextRenderer.renderText(currentViewState.text)
+                    if (bmpData != null) {
+                        (sgc as com.mentra.core.sgcs.G1).displayBitmapImage(bmpData)
+                    } else {
+                        sgc?.sendTextWall(currentViewState.text)
+                    }
+                } else {
+                    sgc?.sendTextWall(currentViewState.text)
+                }
             }
             "double_text_wall" -> {
-                sgc?.sendDoubleTextWall(currentViewState.topText, currentViewState.bottomText)
+                val combined = "${currentViewState.topText}\n${currentViewState.bottomText}"
+                if (sgc is com.mentra.core.sgcs.G1 &&
+                    com.mentra.core.hebrew.HebrewTextRenderer.containsHebrew(combined)) {
+                    val bmpData = com.mentra.core.hebrew.HebrewTextRenderer.renderText(combined)
+                    if (bmpData != null) {
+                        (sgc as com.mentra.core.sgcs.G1).displayBitmapImage(bmpData)
+                    } else {
+                        sgc?.sendDoubleTextWall(currentViewState.topText, currentViewState.bottomText)
+                    }
+                } else {
+                    sgc?.sendDoubleTextWall(currentViewState.topText, currentViewState.bottomText)
+                }
             }
             "reference_card" -> {
-                sgc?.sendTextWall("${currentViewState.title}\n\n${currentViewState.text}")
+                val text = "${currentViewState.title}\n\n${currentViewState.text}"
+                if (sgc is com.mentra.core.sgcs.G1 &&
+                    com.mentra.core.hebrew.HebrewTextRenderer.containsHebrew(text)) {
+                    val bmpData = com.mentra.core.hebrew.HebrewTextRenderer.renderText(text)
+                    if (bmpData != null) {
+                        (sgc as com.mentra.core.sgcs.G1).displayBitmapImage(bmpData)
+                    } else {
+                        sgc?.sendTextWall(text)
+                    }
+                } else {
+                    sgc?.sendTextWall(text)
+                }
             }
             "bitmap_view" -> {
                 currentViewState.data?.let { data -> sgc?.displayBitmap(data) }
@@ -963,11 +995,22 @@ class CoreManager {
         defaultWearable = sgc?.type ?: ""
         searching = false
 
-        // Show welcome message on first connect for all display glasses
+        // Show welcome message on first connect
         if (shouldSendBootingMessage) {
             shouldSendBootingMessage = false
             executor.execute {
-                sgc?.sendTextWall("// MentraOS Connected")
+                if (sgc is com.mentra.core.sgcs.G1) {
+                    // Show Hebrew welcome via BMP pipeline
+                    val welcomeText = "ברוכים הבאים ל-MentraOS\nHebrew Support Active"
+                    val bmpData = com.mentra.core.hebrew.HebrewTextRenderer.renderText(welcomeText)
+                    if (bmpData != null) {
+                        (sgc as com.mentra.core.sgcs.G1).displayBitmapImage(bmpData)
+                    } else {
+                        sgc?.sendTextWall("// MentraOS Connected")
+                    }
+                } else {
+                    sgc?.sendTextWall("// MentraOS Connected")
+                }
                 Thread.sleep(3000)
                 sgc?.clearDisplay()
             }
@@ -996,9 +1039,27 @@ class CoreManager {
     }
 
     private fun handleG1Ready() {
-        // G1-specific setup (if any needed in the future)
-        // Note: G1-specific settings like silent mode, battery status,
-        // head up angle, brightness, etc. could be configured here
+        Bridge.log("MAN: G1 ready — activating Hebrew features")
+
+        // Auto-activate Hebrew notification mirroring
+        try {
+            val ctx = Bridge.getContext()
+            hebrewNotifManager = com.mentra.core.hebrew.HebrewNotificationManager.getInstance()
+            hebrewNotifManager?.activate(ctx)
+            Bridge.log("MAN: Hebrew notification mirroring auto-activated")
+        } catch (e: Exception) {
+            Bridge.log("MAN: Failed to activate Hebrew notifications: ${e.message}")
+        }
+
+        // Auto-activate rich dashboard
+        try {
+            val ctx = Bridge.getContext()
+            dashboardManager = com.mentra.core.dashboard.DashboardManager.getInstance()
+            dashboardManager?.activate(ctx)
+            Bridge.log("MAN: Rich dashboard auto-activated")
+        } catch (e: Exception) {
+            Bridge.log("MAN: Failed to activate dashboard: ${e.message}")
+        }
     }
 
     private fun handleMach1Ready() {

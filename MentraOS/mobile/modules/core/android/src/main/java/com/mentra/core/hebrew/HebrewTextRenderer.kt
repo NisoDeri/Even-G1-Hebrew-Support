@@ -38,6 +38,11 @@ class HebrewTextRenderer {
         fun containsHebrew(text: String): Boolean {
             return text.any { it in hebrewRange || it in hebrewExtARange }
         }
+
+        @JvmStatic
+        fun renderText(text: String): ByteArray? {
+            return HebrewTextRenderer().renderPlainText(text)
+        }
     }
 
     /**
