@@ -1,23 +1,22 @@
-// loading screen with a spinner
+import {ActivityIndicator, View, ViewStyle} from "react-native"
+import {useLocalSearchParams} from "expo-router"
 
-import {View, ViewStyle} from "react-native"
-
-import {Screen} from "@/components/ignite"
+import {Screen, Text} from "@/components/ignite"
 import {useAppTheme} from "@/contexts/ThemeContext"
 import {ThemedStyle} from "@/theme"
 
 export default function LoadingScreen() {
   const {themed} = useAppTheme()
+  const {packageName} = useLocalSearchParams<{packageName: string}>()
 
   return (
     <Screen preset="fixed" contentContainerStyle={themed($container)}>
       <View style={themed($mainContainer)}>
         <View style={themed($infoContainer)}>
-          {/* <View style={themed($iconContainer)}>
-            <Icon name="check-circle" size={80} color={theme.colors.secondary_foreground} />
-          </View> */}
-
-          {/* <Text style={themed($title)}>{getStatusTitle()}</Text> */}
+          <ActivityIndicator size="large" color="#007AFF" />
+          <Text style={{color: "#888", fontSize: 14, marginTop: 16}}>
+            Loading {packageName || "package"}...
+          </Text>
         </View>
       </View>
     </Screen>

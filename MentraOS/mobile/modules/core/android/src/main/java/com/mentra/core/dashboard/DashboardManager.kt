@@ -10,20 +10,13 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
-/**
- * Orchestrates the rich dashboard display on the G1 glasses.
- *
- * Responsibilities:
- * - Periodic refresh (default 30s) via ScheduledExecutorService
- * - Head-up gesture triggers immediate refresh
- * - TouchBar left/right cycles the right-column widget
- * - Sends rendered BMP to both G1 lenses via displayBitmapImage()
- */
 class DashboardManager private constructor() {
 
     companion object {
         private const val TAG = "DashboardMgr"
         private const val DEFAULT_REFRESH_SECONDS = 30L
+        private const val DEFAULT_CYCLE_SECONDS = 15L
+        private const val NEWS_CYCLE_SECONDS = 30L
 
         @Volatile
         private var instance: DashboardManager? = null
@@ -40,16 +33,24 @@ class DashboardManager private constructor() {
     private var dataProvider: DashboardDataProvider? = null
     private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     private var refreshTask: ScheduledFuture<*>? = null
+    private var autoCycleTask: ScheduledFuture<*>? = null
     private var isActive = false
-    private var isCurrentlyDisplaying = false
+    var isCurrentlyDisplaying = false
+        private set
 
     val isFeatureActive: Boolean get() = isActive
 
     fun activate(context: Context) {
         if (isActive) return
         isActive = true
+        val wasDisabled = (GlassesStore.get("core", "screen_disabled") as? Boolean) ?: false
+        if (wasDisabled) {
+            GlassesStore.apply("core", "screen_disabled", false)
+            Bridge.log("$TAG: Cleared stale screen_disabled flag")
+        }
         dataProvider = DashboardDataProvider(context)
         startPeriodicRefresh()
+        startAutoCycle()
         refreshAndDisplay()
         Bridge.log("$TAG: Dashboard activated")
     }
@@ -58,6 +59,7 @@ class DashboardManager private constructor() {
         if (!isActive) return
         isActive = false
         stopPeriodicRefresh()
+        stopAutoCycle()
         isCurrentlyDisplaying = false
         Bridge.log("$TAG: Dashboard deactivated")
     }
@@ -68,23 +70,42 @@ class DashboardManager private constructor() {
     }
 
     fun onHeadDown() {
+        if (isCurrentlyDisplaying) {
+            val sgc = CoreManager.getInstance().sgc
+            if (sgc is G1) sgc.clearBmpDisplay() else sgc?.clearDisplay()
+        }
         isCurrentlyDisplaying = false
     }
 
     fun onRightTap() {
         if (!isActive || !isCurrentlyDisplaying) return
         dataProvider?.cycleWidgetForward()
+        restartAutoCycle()
         refreshAndDisplay()
     }
 
     fun onLeftTap() {
         if (!isActive || !isCurrentlyDisplaying) return
-        dataProvider?.cycleWidgetBackward()
+        val currentType = dataProvider?.getActiveWidgetType()
+        if (currentType == WidgetType.NEWS) {
+            dataProvider?.cycleNewsItem()
+        } else {
+            dataProvider?.cycleWidgetBackward()
+        }
+        restartAutoCycle()
         refreshAndDisplay()
     }
 
     fun onDoubleTap() {
+        if (isCurrentlyDisplaying) {
+            val sgc = CoreManager.getInstance().sgc
+            if (sgc is G1) sgc.clearBmpDisplay() else sgc?.clearDisplay()
+        }
         isCurrentlyDisplaying = false
+    }
+
+    fun refreshNow() {
+        refreshAndDisplay()
     }
 
     fun refreshAndDisplay() {
@@ -96,9 +117,19 @@ class DashboardManager private constructor() {
                 sendToG1(bmpData)
                 isCurrentlyDisplaying = true
             } catch (e: Exception) {
-                Bridge.log("$TAG: Error refreshing dashboard: ${e.message}")
+                Bridge.log("$TAG: Error: ${e.message}")
             }
         }
+    }
+
+    fun setAutoCycle(enabled: Boolean) {
+        GlassesStore.apply("core", "dashboard_auto_cycle", enabled)
+        if (enabled) {
+            startAutoCycle()
+        } else {
+            stopAutoCycle()
+        }
+        Bridge.log("$TAG: Auto-cycle set to $enabled")
     }
 
     fun configureWidgets(widgets: List<String>) {
@@ -146,6 +177,47 @@ class DashboardManager private constructor() {
         refreshTask = null
     }
 
+    private fun startAutoCycle() {
+        stopAutoCycle()
+        val enabled = (GlassesStore.get("core", "dashboard_auto_cycle") as? Boolean) ?: true
+        if (!enabled) return
+        val intervalSec = DEFAULT_CYCLE_SECONDS
+        autoCycleTask = scheduler.scheduleAtFixedRate({
+            try {
+                if (isActive && isCurrentlyDisplaying) {
+                    val currentType = dataProvider?.getActiveWidgetType()
+                    if (currentType == WidgetType.NEWS) {
+                        cycleCounter++
+                        if (cycleCounter >= (NEWS_CYCLE_SECONDS / intervalSec).toInt()) {
+                            cycleCounter = 0
+                            dataProvider?.cycleWidgetForward()
+                        }
+                    } else {
+                        cycleCounter = 0
+                        dataProvider?.cycleWidgetForward()
+                    }
+                }
+            } catch (e: Exception) {
+                Bridge.log("$TAG: Auto-cycle error: ${e.message}")
+            }
+        }, intervalSec, intervalSec, TimeUnit.SECONDS)
+    }
+
+    private var cycleCounter = 0
+
+    private fun restartAutoCycle() {
+        cycleCounter = 0
+        val enabled = (GlassesStore.get("core", "dashboard_auto_cycle") as? Boolean) ?: true
+        if (enabled) {
+            startAutoCycle()
+        }
+    }
+
+    private fun stopAutoCycle() {
+        autoCycleTask?.cancel(false)
+        autoCycleTask = null
+    }
+
     private fun getRefreshInterval(): Long {
         val stored = (GlassesStore.get("core", "dashboard_refresh_seconds") as? Number)?.toLong()
         return stored ?: DEFAULT_REFRESH_SECONDS
@@ -155,8 +227,9 @@ class DashboardManager private constructor() {
         val sgc = CoreManager.getInstance().sgc
         if (sgc is G1) {
             sgc.displayBitmapImage(bmpData)
+            Bridge.emitBitmapToMirror(bmpData, "dashboard")
         } else {
-            Bridge.log("$TAG: SGC is not G1, cannot display dashboard")
+            Bridge.log("$TAG: SGC is not G1")
         }
     }
 }

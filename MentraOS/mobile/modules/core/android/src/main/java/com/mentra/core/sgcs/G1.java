@@ -106,6 +106,7 @@ public class G1 extends SGCManager {
     private boolean isLeftConnected = false;
     private boolean isRightConnected = false;
     private int currentSeq = 0;
+    private int dashPositionCounter = 0;
     private boolean stopper = false;
     private boolean debugStopper = false;
     private boolean shouldUseAutoBrightness = false;
@@ -569,21 +570,27 @@ public class G1 extends SGCManager {
                             Bridge.log("G1: SINGLE TAP from " + (isRight ? "Right" : "Left"));
                             Bridge.sendTouchEvent(DeviceTypes.G1, isRight ? "single_tap_right" : "single_tap_left", System.currentTimeMillis());
 
+                            boolean handled = false;
+
+                            // Notifications take priority when actively displaying
                             HebrewNotificationManager hebrewMgr = HebrewNotificationManager.getInstance();
-                            if (hebrewMgr.isFeatureActive()) {
+                            if (hebrewMgr.isFeatureActive() && hebrewMgr.isDisplaying()) {
                                 if (isRight) {
                                     hebrewMgr.onNextTap();
                                 } else {
                                     hebrewMgr.onPreviousTap();
                                 }
+                                handled = true;
                             }
 
-                            com.mentra.core.dashboard.DashboardManager dashTapMgr = com.mentra.core.dashboard.DashboardManager.getInstance();
-                            if (dashTapMgr.isFeatureActive()) {
-                                if (isRight) {
-                                    dashTapMgr.onRightTap();
-                                } else {
-                                    dashTapMgr.onLeftTap();
+                            if (!handled) {
+                                com.mentra.core.dashboard.DashboardManager dashTapMgr = com.mentra.core.dashboard.DashboardManager.getInstance();
+                                if (dashTapMgr.isFeatureActive()) {
+                                    if (isRight) {
+                                        dashTapMgr.onRightTap();
+                                    } else {
+                                        dashTapMgr.onLeftTap();
+                                    }
                                 }
                             }
                         }
@@ -1660,8 +1667,9 @@ public class G1 extends SGCManager {
 
     @Override
     public void clearDisplay() {
-        Bridge.log("G1: clearDisplay() - sending space");
+        Bridge.log("G1: clearDisplay() - clearing text and BMP layers");
         sendTextWall(" ");
+        clearBmpDisplay();
     }
 
     @Override
@@ -2719,26 +2727,23 @@ public class G1 extends SGCManager {
     }
 
     public void sendDashboardPositionCommand(int height, int depth) {
-        // clamp height and depth to 0-8 and 1-9 respectively:
         height = Math.max(0, Math.min(height, 8));
         depth = Math.max(1, Math.min(depth, 9));
 
-        int globalCounter = 0;// TODO: must be incremented each time this command is sent!
+        dashPositionCounter++;
 
         ByteBuffer buffer = ByteBuffer.allocate(8);
-        buffer.put((byte) 0x26); // Command for dashboard height
-        buffer.put((byte) 0x08); // Length
-        buffer.put((byte) 0x00); // Sequence
-        buffer.put((byte) (globalCounter & 0xFF));// counter
-        buffer.put((byte) 0x02); // Fixed value
-        buffer.put((byte) 0x01); // State ON
-        buffer.put((byte) height); // Height value (0-8)
-        buffer.put((byte) depth); // Depth value (0-9)
+        buffer.put((byte) 0x26);
+        buffer.put((byte) 0x08);
+        buffer.put((byte) 0x00);
+        buffer.put((byte) (dashPositionCounter & 0xFF));
+        buffer.put((byte) 0x02);
+        buffer.put((byte) 0x01);
+        buffer.put((byte) height);
+        buffer.put((byte) depth);
 
+        Bridge.log("G1: Sending dashboard position => Height: " + height + ", Depth: " + depth + ", counter: " + dashPositionCounter);
         sendDataSequentially(buffer.array(), false, 100);
-
-        Bridge.log("G1: Sent dashboard height/depth command => Height: " + height + ", Depth: " + depth);
-        // EventBus.getDefault().post(new DashboardPositionEvent(height, depth));
     }
 
     public void updateGlassesBrightness(int brightness) {

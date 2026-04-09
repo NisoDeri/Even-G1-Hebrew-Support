@@ -152,7 +152,10 @@ export default function AIConfigScreen() {
             paddingVertical: 14, paddingHorizontal: 16,
           }}>
             <Text style={{color: "#E8E8E8", fontSize: 15}}>"Hey Even"</Text>
-            <Switch value={voiceWakeUp} onValueChange={setVoiceWakeUp} />
+            <Switch value={voiceWakeUp} onValueChange={(val) => {
+              setVoiceWakeUp(val)
+              CoreModule.update("core", {ai_voice_wake: val}).catch(() => {})
+            }} />
           </View>
         </View>
         <Text style={{fontSize: 12, color: "#666", marginTop: 6, marginLeft: 4, lineHeight: 18}}>
@@ -163,26 +166,29 @@ export default function AIConfigScreen() {
         {/* Reading Speed */}
         <SectionHeader title="Reading Speed" />
         <View style={{backgroundColor: "#2C2C2E", borderRadius: 12, padding: 16}}>
-          <View style={{flexDirection: "row", alignItems: "center", gap: 12}}>
-            <Icon name="clock" size={18} color="#888" />
-            <View style={{flex: 1, height: 40, justifyContent: "center"}}>
-              <View style={{
-                height: 3,
-                backgroundColor: "#444",
-                borderRadius: 2,
-                overflow: "hidden",
-              }}>
-                <View style={{
-                  height: 3,
-                  width: `${((readingSpeed - 50) / 450) * 100}%`,
-                  backgroundColor: "#FEF991",
-                  borderRadius: 2,
-                }} />
-              </View>
-            </View>
-            <Icon name="bolt" size={18} color="#888" />
+          <View style={{flexDirection: "row", gap: 8, marginBottom: 10}}>
+            {[{label: "Slow", wpm: 80}, {label: "Normal", wpm: 150}, {label: "Fast", wpm: 300}, {label: "Very Fast", wpm: 500}].map((s) => (
+              <TouchableOpacity
+                key={s.wpm}
+                onPress={() => {
+                  setReadingSpeed(s.wpm)
+                  CoreModule.update("core", {ai_reading_speed: s.wpm}).catch(() => {})
+                }}
+                style={{
+                  flex: 1,
+                  backgroundColor: readingSpeed === s.wpm ? "#3A3820" : "#1C1C1E",
+                  borderRadius: 8,
+                  paddingVertical: 10,
+                  alignItems: "center",
+                }}>
+                <Text style={{
+                  color: readingSpeed === s.wpm ? "#FEF991" : "#888",
+                  fontSize: 11, fontWeight: "600",
+                }}>{s.label}</Text>
+              </TouchableOpacity>
+            ))}
           </View>
-          <Text style={{color: "#888", fontSize: 12, marginTop: 6, textAlign: "center"}}>
+          <Text style={{color: "#888", fontSize: 12, textAlign: "center"}}>
             Reading Speed: {readingSpeed} wpm
           </Text>
         </View>

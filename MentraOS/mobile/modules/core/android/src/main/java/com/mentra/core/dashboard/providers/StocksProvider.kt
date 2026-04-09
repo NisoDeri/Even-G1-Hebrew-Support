@@ -103,6 +103,12 @@ class StocksProvider {
     }
 
     private fun getApiKey(): String {
-        return (GlassesStore.get("core", "dashboard_finnhub_key") as? String) ?: ""
+        val stored = (GlassesStore.get("core", "dashboard_finnhub_key") as? String) ?: ""
+        if (stored.isNotBlank()) return stored
+        return BuildConfig.FINNHUB_KEY
+    }
+
+    private object BuildConfig {
+        const val FINNHUB_KEY = "d722d59r01qjeeefks4gd722d59r01qjeeefks50"
     }
 }

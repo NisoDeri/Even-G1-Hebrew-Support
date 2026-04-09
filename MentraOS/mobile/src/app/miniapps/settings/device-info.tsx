@@ -51,12 +51,12 @@ export default function DeviceInfoScreen() {
   const deviceName = bluetoothName || defaultWearable || "Even G1"
 
   const handleUnpair = () => {
-    showAlert("Unpair Even G1", "Are you sure you want to unpair your glasses?", [
+    showAlert("Unpair Even G1", "Are you sure you want to unpair your glasses? This will forget the device.", [
       {text: "Cancel", style: "cancel"},
       {
         text: "Unpair",
         style: "destructive",
-        onPress: () => CoreModule.disconnect(),
+        onPress: () => CoreModule.forget(),
       },
     ])
   }
@@ -69,8 +69,8 @@ export default function DeviceInfoScreen() {
         <View style={{backgroundColor: "#2C2C2E", borderRadius: 12, overflow: "hidden", marginTop: 16}}>
           <InfoRow label="Device Name" value={deviceName} />
           <InfoRow label="Model Number" value={deviceModel || "Even G1"} />
-          <InfoRow label="Software Version" value={buildNumber ? `V ${buildNumber}` : undefined} showChevron />
-          <InfoRow label="Firmware Version" value={fwVersion ? `V ${fwVersion}` : undefined} showChevron />
+          <InfoRow label="Software Version" value={buildNumber ? `V ${buildNumber}` : undefined} />
+          <InfoRow label="Firmware Version" value={fwVersion ? `V ${fwVersion}` : undefined} />
           <InfoRow label="Serial Number" value={serialNumber} />
           <InfoRow label="Bluetooth MAC" value={btMacAddress} />
           <InfoRow label="Warranty Period" value="---" />

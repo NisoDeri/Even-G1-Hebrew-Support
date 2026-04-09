@@ -139,40 +139,58 @@ object GlassesStore {
             "core" to "brightness" -> {
                 val b = (value as? Number)?.toInt()  ?: 50
                 val auto = (store.get("core", "auto_brightness") as? Boolean) ?: true
+                val dashMgr = com.mentra.core.dashboard.DashboardManager.getInstance()
                 CoroutineScope(Dispatchers.Main).launch {
                     CoreManager.getInstance().sgc?.setBrightness(b, auto)
-                    CoreManager.getInstance().sgc?.sendTextWall("Set brightness to $b%")
-                    delay(800) // 0.8 seconds
-                    CoreManager.getInstance().sgc?.clearDisplay()
-                }
-            }
-            "core" to "auto_brightness" -> {
-                val b = (store.get("core", "brightness") as? Int) ?: 50
-                val auto = (value as? Boolean) ?: true
-                val autoBrightnessChanged = (oldValue as? Boolean) != auto
-                CoroutineScope(Dispatchers.Main).launch {
-                    CoreManager.getInstance().sgc?.setBrightness(b, auto)
-                    if (autoBrightnessChanged) {
-                        CoreManager.getInstance()
-                                .sgc
-                                ?.sendTextWall(
-                                        if (auto) "Enabled auto brightness"
-                                        else "Disabled auto brightness"
-                                )
-                        delay(800) // 0.8 seconds
+                    if (dashMgr.isFeatureActive) {
+                        delay(300)
+                        dashMgr.refreshNow()
+                    } else {
+                        CoreManager.getInstance().sgc?.sendTextWall("Set brightness to $b%")
+                        delay(800)
                         CoreManager.getInstance().sgc?.clearDisplay()
                     }
                 }
             }
+            "core" to "auto_brightness" -> {
+                val b = (store.get("core", "brightness") as? Number)?.toInt() ?: 50
+                val auto = (value as? Boolean) ?: true
+                val autoBrightnessChanged = (oldValue as? Boolean) != auto
+                val dashMgr = com.mentra.core.dashboard.DashboardManager.getInstance()
+                CoroutineScope(Dispatchers.Main).launch {
+                    CoreManager.getInstance().sgc?.setBrightness(b, auto)
+                    if (autoBrightnessChanged) {
+                        if (dashMgr.isFeatureActive) {
+                            delay(300)
+                            dashMgr.refreshNow()
+                        } else {
+                            CoreManager.getInstance()
+                                    .sgc
+                                    ?.sendTextWall(
+                                            if (auto) "Enabled auto brightness"
+                                            else "Disabled auto brightness"
+                                    )
+                            delay(800)
+                            CoreManager.getInstance().sgc?.clearDisplay()
+                        }
+                    }
+                }
+            }
             "core" to "dashboard_height", "core" to "dashboard_depth" -> {
-                val h = (store.get("core", "dashboard_height") as? Int) ?: 4
-                val d = (store.get("core", "dashboard_depth") as? Int) ?: 5
+                val h = (store.get("core", "dashboard_height") as? Number)?.toInt() ?: 5
+                val d = (store.get("core", "dashboard_depth") as? Number)?.toInt() ?: 5
+                Bridge.log("GlassesStore: Position change -> height=$h, depth=$d")
                 CoroutineScope(Dispatchers.Main).launch {
                     CoreManager.getInstance().sgc?.setDashboardPosition(h, d)
+                    val dashMgr = com.mentra.core.dashboard.DashboardManager.getInstance()
+                    if (dashMgr.isFeatureActive) {
+                        delay(150)
+                        dashMgr.refreshNow()
+                    }
                 }
             }
             "core" to "head_up_angle" -> {
-                (value as? Int)?.let { angle ->
+                (value as? Number)?.toInt()?.let { angle ->
                     CoreManager.getInstance().sgc?.setHeadUpAngle(angle)
                 }
             }
@@ -181,10 +199,15 @@ object GlassesStore {
             }
             "core" to "screen_disabled" -> {
                 (value as? Boolean)?.let { disabled ->
-                    if (disabled) {
-                        CoreManager.getInstance().sgc?.exit()
-                    } else {
-                        CoreManager.getInstance().sgc?.clearDisplay()
+                    val dashMgr = com.mentra.core.dashboard.DashboardManager.getInstance()
+                    Bridge.log("GlassesStore: screen_disabled=$disabled dashActive=${dashMgr.isFeatureActive}")
+                    // Don't clear display — our BMP dashboard stays visible during settings.
+                    // Height/depth changes re-render the BMP in real time (see observer above).
+                    if (!disabled && dashMgr.isFeatureActive) {
+                        val h = (store.get("core", "dashboard_height") as? Number)?.toInt() ?: 5
+                        val d = (store.get("core", "dashboard_depth") as? Number)?.toInt() ?: 5
+                        CoreManager.getInstance().sgc?.setDashboardPosition(h, d)
+                        dashMgr.refreshNow()
                     }
                 }
             }

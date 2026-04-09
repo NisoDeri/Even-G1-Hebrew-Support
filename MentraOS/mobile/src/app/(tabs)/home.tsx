@@ -66,6 +66,28 @@ function FeatureTile({icon, label, onPress, wide, height = 100, children, accent
   )
 }
 
+function DistanceIndicator() {
+  const [depthVal] = useSetting(SETTINGS.dashboard_depth.key)
+  const depth = typeof depthVal === "number" ? depthVal : 5
+  const meters = Math.round(1 + (depth - 1) * 0.5)
+  const filled = depth
+
+  return (
+    <View style={{flexDirection: "row", alignItems: "center", gap: 6}}>
+      <Text style={{color: "#666", fontSize: 10}}>Distance</Text>
+      <Text style={{color: "#999", fontSize: 10}}>{meters}m</Text>
+      <View style={{flexDirection: "row", gap: 2}}>
+        {Array.from({length: 9}).map((_, i) => (
+          <View key={i} style={{
+            width: 6, height: 6, borderRadius: 1,
+            backgroundColor: i < filled ? "#555" : "#333",
+          }} />
+        ))}
+      </View>
+    </View>
+  )
+}
+
 export default function Homepage() {
   const refreshApplets = useRefreshApplets()
   const [defaultWearable] = useSetting(SETTINGS.default_wearable.key)
@@ -85,6 +107,19 @@ export default function Homepage() {
   const {theme} = useAppTheme()
   const insets = useSaferAreaInsets()
   const [silentMode, setSilentMode] = useState(false)
+  const [notifCount, setNotifCount] = useState(0)
+
+  useEffect(() => {
+    const refreshNotifCount = async () => {
+      try {
+        const queue = await CoreModule.getHebrewNotificationQueue()
+        setNotifCount(queue?.length ?? 0)
+      } catch {}
+    }
+    refreshNotifCount()
+    const interval = setInterval(refreshNotifCount, 5000)
+    return () => clearInterval(interval)
+  }, [])
 
   useFocusEffect(
     useCallback(() => {
@@ -164,13 +199,15 @@ export default function Homepage() {
               <TouchableOpacity onPress={() => push("/miniapps/settings/notifications")}>
                 <View style={{position: "relative"}}>
                   <Icon name="bell" size={22} color="#999" />
-                  <View style={{
-                    position: "absolute", top: -4, right: -6,
-                    backgroundColor: "#FF4444", borderRadius: 8,
-                    minWidth: 16, height: 16, alignItems: "center", justifyContent: "center",
-                  }}>
-                    <Text style={{color: "#FFF", fontSize: 10, fontWeight: "700"}}>2</Text>
-                  </View>
+                  {notifCount > 0 && (
+                    <View style={{
+                      position: "absolute", top: -4, right: -6,
+                      backgroundColor: "#FF4444", borderRadius: 8,
+                      minWidth: 16, height: 16, alignItems: "center", justifyContent: "center",
+                    }}>
+                      <Text style={{color: "#FFF", fontSize: 10, fontWeight: "700"}}>{notifCount}</Text>
+                    </View>
+                  )}
                 </View>
               </TouchableOpacity>
               <TouchableOpacity onPress={() => push("/miniapps/settings/main")}>
@@ -226,20 +263,10 @@ export default function Homepage() {
                 </View>
               )}
             </View>
-            {/* Distance / Height sliders mock */}
+            {/* Distance indicator (reads from depth setting) */}
             <View style={{flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 8}}>
-              <View style={{flexDirection: "row", alignItems: "center", gap: 6}}>
-                <Text style={{color: "#666", fontSize: 10}}>Distance</Text>
-                <Text style={{color: "#999", fontSize: 10}}>2m</Text>
-                <View style={{flexDirection: "row", gap: 2}}>
-                  {Array.from({length: 10}).map((_, i) => (
-                    <View key={i} style={{
-                      width: 6, height: 6, borderRadius: 1,
-                      backgroundColor: i < 5 ? "#555" : "#333",
-                    }} />
-                  ))}
-                </View>
-              </View>
+              <DistanceIndicator />
+            
               <TouchableOpacity onPress={() => push("/miniapps/mirror/mirror")}>
                 <Icon name="glasses" size={18} color="#FEF991" />
               </TouchableOpacity>
@@ -288,8 +315,9 @@ export default function Homepage() {
               {/* Silent Mode */}
               <TouchableOpacity
                 onPress={() => {
-                  setSilentMode(!silentMode)
-                  CoreModule.toggleSilentMode?.()?.catch(() => {})
+                  const newMode = !silentMode
+                  setSilentMode(newMode)
+                  CoreModule.update("core", {silent_mode: newMode}).catch(() => {})
                 }}
                 activeOpacity={0.7}
                 style={{
@@ -309,12 +337,12 @@ export default function Homepage() {
 
             {/* QuickNote */}
             <FeatureTile icon="file-text" label="QuickNote" onPress={() => {
-              push("/applet/local", {packageName: "com.mentra.notes"})
+              push("/miniapps/settings/quicknote-screen")
             }} />
 
             {/* Translate */}
             <FeatureTile icon="language" label="Translate" onPress={() => {
-              push("/applet/local", {packageName: "com.mentra.translate"})
+              push("/miniapps/settings/translate-screen")
             }}>
               <View style={{flexDirection: "row", alignItems: "center", gap: 6}}>
                 <Text style={{color: "#999", fontSize: 18}}>A</Text>
@@ -334,7 +362,7 @@ export default function Homepage() {
 
             {/* Teleprompt */}
             <FeatureTile icon="align-left" label="Teleprompt" onPress={() => {
-              push("/applet/local", {packageName: "com.mentra.teleprompter"})
+              push("/miniapps/settings/teleprompter-screen")
             }}>
               <Icon name="menu" size={24} color="#999" />
               <Text style={{color: "#E8E8E8", fontSize: 14, fontWeight: "500"}}>Teleprompt</Text>
@@ -350,7 +378,7 @@ export default function Homepage() {
 
             {/* Transcribe */}
             <FeatureTile icon="microphone" label="Transcribe" onPress={() => {
-              push("/applet/local", {packageName: "com.mentra.captions"})
+              push("/miniapps/settings/transcribe-screen")
             }}>
               <Icon name="microphone" size={24} color="#999" />
               <Text style={{color: "#E8E8E8", fontSize: 14, fontWeight: "500"}}>Transcribe</Text>

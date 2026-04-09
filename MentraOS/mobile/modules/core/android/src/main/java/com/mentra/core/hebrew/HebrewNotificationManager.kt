@@ -37,6 +37,7 @@ class HebrewNotificationManager private constructor() :
 
     data class NotificationEntry(
         val id: String,
+        val packageName: String,
         val appName: String,
         val title: String,
         val body: String,
@@ -48,12 +49,17 @@ class HebrewNotificationManager private constructor() :
     private val renderer = HebrewTextRenderer()
     private val queue = CopyOnWriteArrayList<NotificationEntry>()
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val scheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
 
     private var currentIndex = 0
     private var currentPage = 0
     private var isActive = false
-    private var isDisplaying = false
+    var isDisplaying = false
+        private set
+    @Volatile private var isSending = false
     private val unreadCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private var dismissTask: java.util.concurrent.ScheduledFuture<*>? = null
+    private val notifDisplaySeconds = 10L
 
     val queueSize: Int get() = queue.size
     val isFeatureActive: Boolean get() = isActive
@@ -80,12 +86,21 @@ class HebrewNotificationManager private constructor() :
     }
 
     override fun onNotificationReceived(notification: NotificationListener.NotificationData) {
-        if (!isActive) return
-        if (!isHebrewMirroringEnabled()) return
+        Bridge.log("$TAG: >>> onNotificationReceived from ${notification.packageName}: '${notification.title}' / '${notification.text.take(50)}'")
+        if (!isActive) {
+            Bridge.log("$TAG: Feature not active, skipping")
+            return
+        }
+        if (!isHebrewMirroringEnabled()) {
+            Bridge.log("$TAG: Hebrew mirroring disabled in settings, skipping")
+            return
+        }
 
         val fullText = "${notification.title} ${notification.text}"
         val hasHebrew = HebrewTextRenderer.containsHebrew(fullText)
         val useImageForLatin = GlassesStore.get("core", "hebrew_image_for_latin") as? Boolean ?: false
+
+        Bridge.log("$TAG: hasHebrew=$hasHebrew, useImageForLatin=$useImageForLatin, title='${notification.title}'")
 
         // Render all notifications as BMP when either flag is set or Hebrew is detected
         if (!hasHebrew && !useImageForLatin) {
@@ -110,6 +125,7 @@ class HebrewNotificationManager private constructor() :
 
         val entry = NotificationEntry(
             id = "${notification.packageName}-${notification.id}-${notification.timestamp}",
+            packageName = notification.packageName,
             appName = appLabel,
             title = notification.title,
             body = body,
@@ -120,10 +136,16 @@ class HebrewNotificationManager private constructor() :
 
         addToQueue(entry)
 
-        executor.execute {
-            currentIndex = 0
-            currentPage = 0
-            displayCurrentNotification()
+        // Only render if we're not already mid-send. This prevents a burst of
+        // notifications (e.g. WhatsApp group) from flooding the BLE pipe.
+        if (!isSending) {
+            executor.execute {
+                currentIndex = 0
+                currentPage = 0
+                displayCurrentNotification()
+            }
+        } else {
+            Bridge.log("$TAG: Already sending, queued for later (queue size=${queue.size})")
         }
     }
 
@@ -210,7 +232,8 @@ class HebrewNotificationManager private constructor() :
             body = entry.body,
             pageIndex = currentPage,
             totalPages = entry.pageCount,
-            unreadCount = totalUnread
+            unreadCount = totalUnread,
+            packageName = entry.packageName
         )
 
         if (bmpData == null) {
@@ -219,8 +242,8 @@ class HebrewNotificationManager private constructor() :
         }
 
         sendBitmapToGlasses(bmpData)
+        scheduleAutoDismiss()
 
-        // Emit event to JS for UI sync
         val eventData = HashMap<String, Any>()
         eventData["index"] = currentIndex
         eventData["page"] = currentPage
@@ -231,13 +254,36 @@ class HebrewNotificationManager private constructor() :
         Bridge.sendTypedMessage("hebrew_notification_displayed", eventData)
     }
 
+    private fun scheduleAutoDismiss() {
+        dismissTask?.cancel(false)
+        dismissTask = scheduler.schedule({
+            if (isDisplaying) {
+                Bridge.log("$TAG: Auto-dismissing notification after ${notifDisplaySeconds}s")
+                isDisplaying = false
+                // Restore dashboard if it was active
+                val dashMgr = com.mentra.core.dashboard.DashboardManager.getInstance()
+                if (dashMgr.isFeatureActive) {
+                    dashMgr.refreshNow()
+                }
+            }
+        }, notifDisplaySeconds, java.util.concurrent.TimeUnit.SECONDS)
+    }
+
     private fun sendBitmapToGlasses(bmpData: ByteArray) {
         val sgc = CoreManager.getInstance().sgc
+        Bridge.log("$TAG: sendBitmapToGlasses: sgc=${sgc?.javaClass?.simpleName}, bmpSize=${bmpData.size}")
         if (sgc is G1) {
-            Bridge.log("$TAG: Sending ${bmpData.size} bytes BMP to G1")
-            sgc.displayBitmapImage(bmpData)
+            isSending = true
+            try {
+                Bridge.log("$TAG: >>> SENDING ${bmpData.size} bytes BMP to G1 displayBitmapImage()")
+                sgc.displayBitmapImage(bmpData)
+                Bridge.emitBitmapToMirror(bmpData, "main")
+                Bridge.log("$TAG: <<< BMP sent successfully")
+            } finally {
+                isSending = false
+            }
         } else {
-            Bridge.log("$TAG: SGC is not G1, cannot send bitmap")
+            Bridge.log("$TAG: SGC is not G1 (${sgc?.javaClass?.simpleName}), cannot send bitmap")
         }
     }
 

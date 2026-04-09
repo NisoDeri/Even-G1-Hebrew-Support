@@ -52,6 +52,7 @@ class CoreModule : Module() {
             "mtk_update_complete",
             "ota_update_available",
             "ota_progress",
+            "display_event",
         )
 
         OnCreate {
@@ -502,6 +503,10 @@ class CoreModule : Module() {
 
         AsyncFunction("isDashboardActive") {
             coreManager?.isDashboardActive() ?: false
+        }
+
+        AsyncFunction("setDashboardAutoCycle") { enabled: Boolean ->
+            com.mentra.core.dashboard.DashboardManager.getInstance().setAutoCycle(enabled)
         }
 
         // MARK: - Teleprompter Features

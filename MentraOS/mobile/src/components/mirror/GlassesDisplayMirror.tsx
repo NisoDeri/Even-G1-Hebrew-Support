@@ -54,15 +54,8 @@ const GlassesDisplayMirror: React.FC<GlassesDisplayMirrorProps> = ({
       const WIDTH = img.width
       const HEIGHT = img.height
 
-      let leftPadding = 0
-      let topPadding = 0
-      // console.log("WIDTH", WIDTH)
-      // console.log("HEIGHT", HEIGHT)
-      // special case for G1 bitmaps:
-      if (WIDTH == 576 && HEIGHT == 135) {
-        leftPadding = 29
-        topPadding = 21
-      }
+      const leftPadding = 0
+      const topPadding = 0
 
       const ratio = (WIDTH - leftPadding) / (HEIGHT - topPadding)
 

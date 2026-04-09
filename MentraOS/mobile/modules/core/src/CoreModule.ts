@@ -119,6 +119,7 @@ declare class CoreModule extends NativeModule<CoreModuleEvents> {
   configureDashboardRssFeeds(feeds: string[]): Promise<void>
   setDashboardRefreshInterval(seconds: number): Promise<void>
   isDashboardActive(): Promise<boolean>
+  setDashboardAutoCycle(enabled: boolean): Promise<void>
 
   // Teleprompter Features
   startTeleprompter(text: string, autoScroll: boolean, scrollSpeed: number): Promise<void>

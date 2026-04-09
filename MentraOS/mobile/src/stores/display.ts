@@ -1,12 +1,13 @@
 import {create} from "zustand"
-// import
-// TODO: import view types from cloud
 
 interface DisplayStore {
   currentEvent: any
   dashboardEvent: any
   mainEvent: any
+  nativeBmpActive: boolean
   setDisplayEvent: (eventString: string) => void
+  setNativeBmpEvent: (eventString: string) => void
+  clearNativeBmp: () => void
   view: string
   setView: (view: string) => void
 }
@@ -15,21 +16,38 @@ export const useDisplayStore = create<DisplayStore>((set, get) => ({
   currentEvent: {} as any,
   dashboardEvent: {} as any,
   mainEvent: {} as any,
-  view: "main",
+  nativeBmpActive: false,
+  view: "dashboard",
   setDisplayEvent: (eventString: string) => {
     const event = JSON.parse(eventString)
     const currentView = get().view
+
+    // When native BMP is active, block ALL cloud text events from overwriting the mirror
+    if (get().nativeBmpActive && event.layout?.layoutType !== "bitmap_view") {
+      return
+    }
 
     const updates: any = {
       [event.view === "dashboard" ? "dashboardEvent" : "mainEvent"]: event,
     }
 
-    // also update the current event if the view is the same:
     if (event.view === currentView) {
       updates.currentEvent = event
     }
 
     set(updates)
+  },
+  setNativeBmpEvent: (eventString: string) => {
+    const event = JSON.parse(eventString)
+    const viewKey = event.view === "dashboard" ? "dashboardEvent" : "mainEvent"
+    set({
+      currentEvent: event,
+      [viewKey]: event,
+      nativeBmpActive: true,
+    })
+  },
+  clearNativeBmp: () => {
+    set({nativeBmpActive: false})
   },
   setView: (view: string) => {
     const currentView = get().view
@@ -37,7 +55,6 @@ export const useDisplayStore = create<DisplayStore>((set, get) => ({
       return
     }
 
-    // update the view and the currentEvent with the corresponding event:
     let newEvent
     if (view === "dashboard") {
       newEvent = get().dashboardEvent

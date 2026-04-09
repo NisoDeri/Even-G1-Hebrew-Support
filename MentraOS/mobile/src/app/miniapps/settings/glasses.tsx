@@ -121,7 +121,9 @@ function DeviceSettings() {
             autoBrightnessValue={autoBrightness}
             brightnessValue={brightness}
             onAutoBrightnessChange={setAutoBrightness}
-            onBrightnessChange={() => {}}
+            onBrightnessChange={(val) => {
+              CoreModule.update("glasses", {brightness: val}).catch(() => {})
+            }}
             onBrightnessSet={setBrightness}
           />
         )}

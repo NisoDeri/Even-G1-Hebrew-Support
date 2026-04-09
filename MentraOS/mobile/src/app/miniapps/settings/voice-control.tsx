@@ -1,8 +1,7 @@
-import {ScrollView, View} from "react-native"
+import {ScrollView, View, TouchableOpacity, Linking} from "react-native"
 
-import {Screen, Text, Header, Icon, Switch} from "@/components/ignite"
+import {Screen, Text, Header, Icon} from "@/components/ignite"
 import {useNavigationHistory} from "@/contexts/NavigationHistoryContext"
-import {useState} from "react"
 
 function VoiceCommandSection({title, icon, commands}: {title: string; icon: string; commands: string[]}) {
   return (
@@ -25,7 +24,6 @@ function VoiceCommandSection({title, icon, commands}: {title: string; icon: stri
 
 export default function VoiceControlScreen() {
   const {goBack} = useNavigationHistory()
-  const [voiceWakeUp, setVoiceWakeUp] = useState(false)
 
   return (
     <Screen preset="fixed" className="px-0">
@@ -85,9 +83,11 @@ export default function VoiceControlScreen() {
           />
         </View>
 
-        <View style={{padding: 8, marginTop: 16, alignItems: "center"}}>
+        <TouchableOpacity
+          onPress={() => Linking.openURL("https://www.evenrealities.com/support")}
+          style={{padding: 8, marginTop: 16, alignItems: "center"}}>
           <Text style={{color: "#FEF991", fontSize: 13}}>Learn More</Text>
-        </View>
+        </TouchableOpacity>
       </ScrollView>
     </Screen>
   )

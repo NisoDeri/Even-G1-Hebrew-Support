@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
@@ -24,9 +25,13 @@ class HebrewTextRenderer {
         const val DISPLAY_WIDTH = 576
         const val DISPLAY_HEIGHT = 136
 
-        private const val PADDING_H = 12
-        private const val PADDING_V = 8
+        private const val PADDING_H = 8
         private const val TITLE_FONT_SIZE = 22f
+
+    fun getVerticalPad(): Int {
+                val height = (com.mentra.core.GlassesStore.get("core", "dashboard_height") as? Number)?.toInt() ?: 5
+                return (30 - (height * 3)).coerceIn(4, 30)
+            }
         private const val BODY_FONT_SIZE = 20f
         private const val APP_FONT_SIZE = 14f
         private const val LINE_SPACING_MULT = 1.15f
@@ -63,7 +68,8 @@ class HebrewTextRenderer {
         totalPages: Int = 1
     ): ByteArray? {
         return try {
-            val bitmap = renderToBitmap(appName, title, body, pageIndex, totalPages)
+            var bitmap = renderToBitmap(appName, title, body, pageIndex, totalPages)
+            bitmap = applyDepthScale(bitmap)
             BitmapJavaUtils.convertBitmapTo1BitBmpBytes(bitmap, false)
         } catch (e: Exception) {
             Bridge.log("HebrewRenderer: Error rendering notification: ${e.message}")
@@ -76,7 +82,7 @@ class HebrewTextRenderer {
      */
     fun calculatePageCount(title: String, body: String): Int {
         val textWidth = DISPLAY_WIDTH - 2 * PADDING_H
-        val availableHeight = DISPLAY_HEIGHT - 2 * PADDING_V - APP_FONT_SIZE.toInt() - 4
+        val availableHeight = DISPLAY_HEIGHT - 2 * getVerticalPad() - APP_FONT_SIZE.toInt() - 4
 
         val titlePaint = createTextPaint(TITLE_FONT_SIZE, bold = true)
         val titleLayout = buildStaticLayout(title, titlePaint, textWidth)
@@ -103,33 +109,39 @@ class HebrewTextRenderer {
         body: String,
         pageIndex: Int = 0,
         totalPages: Int = 1,
-        unreadCount: Int = 0
+        unreadCount: Int = 0,
+        packageName: String = ""
     ): ByteArray? {
         return try {
             val bitmap = Bitmap.createBitmap(DISPLAY_WIDTH, DISPLAY_HEIGHT, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
-            canvas.drawColor(Color.BLACK)
+            canvas.drawColor(Color.WHITE)
 
             val textWidth = DISPLAY_WIDTH - 2 * PADDING_H
-            var yOffset = PADDING_V.toFloat()
+            var yOffset = getVerticalPad().toFloat()
 
-            // Header row: bell icon + app name on left, count badge on right
+            // App icon (drawn as Canvas shapes for 1-bit compatibility)
+            val iconSize = APP_FONT_SIZE + 2f
+            if (packageName.isNotBlank()) {
+                drawAppIcon(canvas, packageName, PADDING_H.toFloat(), yOffset, iconSize)
+            }
+
+            // Header row: app name on left (offset by icon), count badge on right
             val headerPaint = createTextPaint(APP_FONT_SIZE, bold = true)
-            headerPaint.color = Color.LTGRAY
-            val bellChar = "\uD83D\uDD14"
-            val headerText = "$bellChar $appName"
-            canvas.drawText(headerText, PADDING_H.toFloat(), yOffset + APP_FONT_SIZE, headerPaint)
+            headerPaint.color = Color.DKGRAY
+            val appNameX = if (packageName.isNotBlank()) PADDING_H + iconSize + 4f else PADDING_H.toFloat()
+            canvas.drawText(appName, appNameX, yOffset + APP_FONT_SIZE, headerPaint)
 
             if (unreadCount > 0) {
                 val badgePaint = createTextPaint(APP_FONT_SIZE, bold = true)
-                val badgeText = "\uD83D\uDD14 $unreadCount"
+                val badgeText = "($unreadCount)"
                 val badgeWidth = badgePaint.measureText(badgeText)
                 canvas.drawText(badgeText, (DISPLAY_WIDTH - PADDING_H - badgeWidth), yOffset + APP_FONT_SIZE, badgePaint)
             }
 
             if (totalPages > 1) {
                 val pagePaint = createTextPaint(APP_FONT_SIZE - 2, bold = false)
-                pagePaint.color = Color.GRAY
+                pagePaint.color = Color.DKGRAY
                 val pageText = "${pageIndex + 1}/$totalPages"
                 val pageWidth = pagePaint.measureText(pageText)
                 val pageX = if (unreadCount > 0) DISPLAY_WIDTH - PADDING_H - 60f - pageWidth else DISPLAY_WIDTH - PADDING_H - pageWidth
@@ -160,7 +172,7 @@ class HebrewTextRenderer {
             // Body (paged)
             val bodyPaint = createTextPaint(BODY_FONT_SIZE, bold = false)
             val fullBodyLayout = buildStaticLayout(body, bodyPaint, textWidth)
-            val bodyAvailableHeight = (DISPLAY_HEIGHT - PADDING_V - yOffset).toInt()
+            val bodyAvailableHeight = (DISPLAY_HEIGHT - getVerticalPad() - yOffset).toInt()
 
             if (bodyAvailableHeight > 0) {
                 val linesPerPage = calculateLinesForHeight(fullBodyLayout, bodyAvailableHeight)
@@ -182,7 +194,8 @@ class HebrewTextRenderer {
                 }
             }
 
-            BitmapJavaUtils.convertBitmapTo1BitBmpBytes(bitmap, false)
+            val scaled = applyDepthScale(bitmap)
+            BitmapJavaUtils.convertBitmapTo1BitBmpBytes(scaled, false)
         } catch (e: Exception) {
             Bridge.log("HebrewRenderer: Error rendering V2 notification: ${e.message}")
             null
@@ -195,19 +208,21 @@ class HebrewTextRenderer {
      */
     fun renderPlainText(text: String, fontSize: Float = BODY_FONT_SIZE): ByteArray? {
         return try {
-            val bitmap = Bitmap.createBitmap(DISPLAY_WIDTH, DISPLAY_HEIGHT, Bitmap.Config.ARGB_8888)
+            var bitmap = Bitmap.createBitmap(DISPLAY_WIDTH, DISPLAY_HEIGHT, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
-            canvas.drawColor(Color.BLACK)
+            canvas.drawColor(Color.WHITE)
 
             val paint = createTextPaint(fontSize, bold = false)
+            paint.color = Color.BLACK
             val textWidth = DISPLAY_WIDTH - 2 * PADDING_H
             val layout = buildStaticLayout(text, paint, textWidth)
 
             canvas.save()
-            canvas.translate(PADDING_H.toFloat(), PADDING_V.toFloat())
+            canvas.translate(PADDING_H.toFloat(), getVerticalPad().toFloat())
             layout.draw(canvas)
             canvas.restore()
 
+            bitmap = applyDepthScale(bitmap)
             BitmapJavaUtils.convertBitmapTo1BitBmpBytes(bitmap, false)
         } catch (e: Exception) {
             Bridge.log("HebrewRenderer: Error rendering plain text: ${e.message}")
@@ -224,14 +239,14 @@ class HebrewTextRenderer {
     ): Bitmap {
         val bitmap = Bitmap.createBitmap(DISPLAY_WIDTH, DISPLAY_HEIGHT, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        canvas.drawColor(Color.BLACK)
+        canvas.drawColor(Color.WHITE)
 
         val textWidth = DISPLAY_WIDTH - 2 * PADDING_H
-        var yOffset = PADDING_V.toFloat()
+        var yOffset = getVerticalPad().toFloat()
 
         // App name + page indicator (small, top line)
         val appPaint = createTextPaint(APP_FONT_SIZE, bold = false)
-        appPaint.color = Color.LTGRAY
+        appPaint.color = Color.DKGRAY
         val appText = if (totalPages > 1) "$appName  (${pageIndex + 1}/$totalPages)" else appName
         canvas.drawText(appText, PADDING_H.toFloat(), yOffset + APP_FONT_SIZE, appPaint)
         yOffset += APP_FONT_SIZE + 4
@@ -251,7 +266,7 @@ class HebrewTextRenderer {
         // Body (paged)
         val bodyPaint = createTextPaint(BODY_FONT_SIZE, bold = false)
         val fullBodyLayout = buildStaticLayout(body, bodyPaint, textWidth)
-        val bodyAvailableHeight = (DISPLAY_HEIGHT - PADDING_V - yOffset).toInt()
+        val bodyAvailableHeight = (DISPLAY_HEIGHT - getVerticalPad() - yOffset).toInt()
 
         if (bodyAvailableHeight > 0) {
             // Find which lines belong to this page
@@ -277,6 +292,115 @@ class HebrewTextRenderer {
         return bitmap
     }
 
+    /**
+     * Draws a small monochrome app icon next to the app name in notification header.
+     * Icons are drawn as simple Canvas shapes (no bitmaps) for 1-bit display compatibility.
+     */
+    private fun drawAppIcon(canvas: Canvas, packageName: String, x: Float, y: Float, size: Float) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            style = Paint.Style.STROKE
+            strokeWidth = 1.5f
+        }
+
+        val lowerPkg = packageName.lowercase()
+        when {
+            "whatsapp" in lowerPkg -> {
+                // Phone handset / speech bubble
+                canvas.drawRoundRect(x + 2, y + 2, x + size - 2, y + size - 2, 4f, 4f, p)
+                p.style = Paint.Style.FILL
+                canvas.drawCircle(x + size * 0.45f, y + size * 0.5f, 2f, p)
+            }
+            "instagram" in lowerPkg -> {
+                // Camera square with circle lens
+                canvas.drawRoundRect(x + 1, y + 1, x + size - 1, y + size - 1, 3f, 3f, p)
+                canvas.drawCircle(x + size / 2, y + size / 2, size * 0.25f, p)
+                p.style = Paint.Style.FILL
+                canvas.drawCircle(x + size - 4, y + 4, 1.5f, p)
+            }
+            "telegram" in lowerPkg -> {
+                // Paper plane
+                val path = android.graphics.Path()
+                path.moveTo(x + 1, y + size / 2)
+                path.lineTo(x + size - 1, y + 2)
+                path.lineTo(x + size * 0.6f, y + size - 2)
+                path.close()
+                canvas.drawPath(path, p)
+            }
+            "facebook" in lowerPkg || "messenger" in lowerPkg -> {
+                // f in a rounded square
+                canvas.drawRoundRect(x + 1, y + 1, x + size - 1, y + size - 1, 3f, 3f, p)
+                val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.BLACK
+                    textSize = size * 0.65f
+                    typeface = Typeface.DEFAULT_BOLD
+                    textAlign = Paint.Align.CENTER
+                }
+                canvas.drawText("f", x + size / 2, y + size * 0.72f, textP)
+            }
+            "gmail" in lowerPkg || "email" in lowerPkg || "mail" in lowerPkg -> {
+                // Envelope
+                canvas.drawRect(x + 1, y + 3, x + size - 1, y + size - 3, p)
+                canvas.drawLine(x + 1, y + 3, x + size / 2, y + size / 2, p)
+                canvas.drawLine(x + size - 1, y + 3, x + size / 2, y + size / 2, p)
+            }
+            "sms" in lowerPkg || "messaging" in lowerPkg || "messages" in lowerPkg || "mms" in lowerPkg -> {
+                // Speech bubble
+                canvas.drawRoundRect(x + 1, y + 1, x + size - 1, y + size - 4, 3f, 3f, p)
+                val tailPath = android.graphics.Path()
+                tailPath.moveTo(x + 4, y + size - 4)
+                tailPath.lineTo(x + 2, y + size - 1)
+                tailPath.lineTo(x + 8, y + size - 4)
+                canvas.drawPath(tailPath, p)
+            }
+            "phone" in lowerPkg || "dialer" in lowerPkg || "call" in lowerPkg -> {
+                // Phone receiver
+                val path = android.graphics.Path()
+                path.moveTo(x + 2, y + 4)
+                path.quadTo(x + 2, y + 2, x + 5, y + 2)
+                path.lineTo(x + 7, y + 4)
+                path.lineTo(x + size - 7, y + size - 4)
+                path.lineTo(x + size - 5, y + size - 2)
+                path.quadTo(x + size - 2, y + size - 2, x + size - 2, y + size - 4)
+                canvas.drawPath(path, p)
+            }
+            "slack" in lowerPkg -> {
+                // Hash symbol
+                val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.BLACK
+                    textSize = size * 0.7f
+                    typeface = Typeface.DEFAULT_BOLD
+                    textAlign = Paint.Align.CENTER
+                }
+                canvas.drawText("#", x + size / 2, y + size * 0.72f, textP)
+            }
+            "teams" in lowerPkg -> {
+                // T in square
+                canvas.drawRoundRect(x + 1, y + 1, x + size - 1, y + size - 1, 2f, 2f, p)
+                val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.BLACK
+                    textSize = size * 0.6f
+                    typeface = Typeface.DEFAULT_BOLD
+                    textAlign = Paint.Align.CENTER
+                }
+                canvas.drawText("T", x + size / 2, y + size * 0.7f, textP)
+            }
+            "signal" in lowerPkg -> {
+                // Speech bubble with dot
+                canvas.drawRoundRect(x + 1, y + 1, x + size - 1, y + size - 4, 3f, 3f, p)
+                p.style = Paint.Style.FILL
+                canvas.drawCircle(x + size / 2, y + size / 2 - 1, 2f, p)
+            }
+            else -> {
+                // Default: bell/notification icon
+                canvas.drawRoundRect(x + 2, y + 1, x + size - 2, y + size - 3, 3f, 3f, p)
+                canvas.drawLine(x + size / 2, y + 1, x + size / 2, y - 1, p)
+                p.style = Paint.Style.FILL
+                canvas.drawCircle(x + size / 2, y + size - 2, 1.5f, p)
+            }
+        }
+    }
+
     private fun calculateLinesForHeight(layout: StaticLayout, availableHeight: Int): Int {
         for (i in 0 until layout.lineCount) {
             if (layout.getLineBottom(i) > availableHeight) {
@@ -288,20 +412,41 @@ class HebrewTextRenderer {
 
     private fun createTextPaint(size: Float, bold: Boolean): TextPaint {
         return TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+            color = Color.BLACK
             textSize = size
             typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         }
     }
 
     private fun buildStaticLayout(text: String, paint: TextPaint, width: Int): StaticLayout {
-        // StaticLayout handles BiDi automatically — Hebrew text will be RTL,
-        // Latin text will be LTR, and mixed content will be handled correctly.
         return StaticLayout.Builder
             .obtain(text, 0, text.length, paint, width)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setLineSpacing(0f, LINE_SPACING_MULT)
             .setIncludePad(false)
+            .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY)
             .build()
+    }
+
+    private fun applyDepthScale(source: Bitmap): Bitmap {
+        val depth = (com.mentra.core.GlassesStore.get("core", "dashboard_depth") as? Number)?.toInt() ?: 5
+        // Inverted: close(1)=smaller, far(9)=full size
+        val scale = (0.72f + (depth - 1) * 0.035f).coerceIn(0.72f, 1.0f)
+        if (scale >= 0.99f) return source
+
+        val output = Bitmap.createBitmap(DISPLAY_WIDTH, DISPLAY_HEIGHT, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        canvas.drawColor(Color.WHITE)
+
+        val scaledW = (DISPLAY_WIDTH * scale).toInt()
+        val scaledH = (DISPLAY_HEIGHT * scale).toInt()
+        val offsetX = (DISPLAY_WIDTH - scaledW) / 2
+        val offsetY = ((DISPLAY_HEIGHT - scaledH) * 0.35f).toInt()
+
+        val srcRect = Rect(0, 0, source.width, source.height)
+        val dstRect = Rect(offsetX, offsetY, offsetX + scaledW, offsetY + scaledH)
+        canvas.drawBitmap(source, srcRect, dstRect, Paint(Paint.FILTER_BITMAP_FLAG))
+
+        return output
     }
 }

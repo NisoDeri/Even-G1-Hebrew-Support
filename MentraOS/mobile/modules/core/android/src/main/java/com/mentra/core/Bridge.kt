@@ -622,6 +622,27 @@ public class Bridge private constructor() {
             }
         }
 
+        /**
+         * Emit a BMP display event to JS so the Glasses Mirror can show what's on the glasses.
+         * @param bmpData raw 1-bit BMP byte array
+         * @param view "dashboard" or "main"
+         */
+        @JvmStatic
+        fun emitBitmapToMirror(bmpData: ByteArray, view: String = "dashboard") {
+            try {
+                val base64 = Base64.encodeToString(bmpData, Base64.NO_WRAP)
+                val event = org.json.JSONObject()
+                event.put("view", view)
+                val layout = org.json.JSONObject()
+                layout.put("layoutType", "bitmap_view")
+                layout.put("data", base64)
+                event.put("layout", layout)
+                sendEvent("display_event", event.toString())
+            } catch (e: Exception) {
+                Log.e(TAG, "Error emitting BMP to mirror: ${e.message}")
+            }
+        }
+
         // Arbitrary WS Comms (don't use these, make a dedicated function for your use case):
 
         /** Send WebSocket text message */

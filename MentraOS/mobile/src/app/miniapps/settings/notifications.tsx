@@ -42,13 +42,12 @@ export default function NotificationSettingsScreen() {
       // Sort alphabetically by app name
       let sortedApps = installedApps.sort((a: InstalledApp, b: InstalledApp) => a.appName.localeCompare(b.appName))
 
-      // set any apps in the blocklist to be disabled
-      // TODO: fix this
-      sortedApps.forEach((app) => {
-        if (blocklist.includes(app.packageName)) {
-          app.isBlocked = true
-        }
-      })
+      // Set any apps in the blocklist to be disabled
+      const currentBlocklist = Array.isArray(blocklist) ? blocklist : []
+      sortedApps = sortedApps.map((app: InstalledApp) => ({
+        ...app,
+        isBlocked: currentBlocklist.includes(app.packageName),
+      }))
 
       setApps(sortedApps)
     } catch (error) {
@@ -66,7 +65,6 @@ export default function NotificationSettingsScreen() {
 
   useEffect(() => {
     loadInstalledApps()
-    console.log(blocklist)
   }, [blocklist])
 
   const toggleApp = useCallback(

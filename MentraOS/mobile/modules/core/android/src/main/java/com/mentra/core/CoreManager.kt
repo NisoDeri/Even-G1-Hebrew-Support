@@ -100,11 +100,11 @@ class CoreManager {
         set(value) = GlassesStore.apply("core", "auto_brightness", value)
 
     private var brightness: Int
-        get() = GlassesStore.store.get("core", "brightness") as? Int ?: 50
+        get() = (GlassesStore.store.get("core", "brightness") as? Number)?.toInt() ?: 50
         set(value) = GlassesStore.apply("core", "brightness", value)
 
     private var headUpAngle: Int
-        get() = GlassesStore.store.get("core", "head_up_angle") as? Int ?: 30
+        get() = (GlassesStore.store.get("core", "head_up_angle") as? Number)?.toInt() ?: 30
         set(value) = GlassesStore.apply("core", "head_up_angle", value)
 
     private var sensingEnabled: Boolean
@@ -136,11 +136,11 @@ class CoreManager {
         set(value) = GlassesStore.apply("core", "contextual_dashboard", value)
 
     private var dashboardHeight: Int
-        get() = GlassesStore.store.get("core", "dashboard_height") as? Int ?: 4
+        get() = (GlassesStore.store.get("core", "dashboard_height") as? Number)?.toInt() ?: 4
         set(value) = GlassesStore.apply("core", "dashboard_height", value)
 
     private var dashboardDepth: Int
-        get() = GlassesStore.store.get("core", "dashboard_depth") as? Int ?: 5
+        get() = (GlassesStore.store.get("core", "dashboard_depth") as? Number)?.toInt() ?: 5
         set(value) = GlassesStore.apply("core", "dashboard_depth", value)
 
     private var galleryMode: Boolean
@@ -489,31 +489,11 @@ class CoreManager {
     private fun initializeViewStates() {
         viewStates.clear()
 
-        // Matching Swift's 4 view states exactly
+        // All 4 states start empty — our DashboardManager handles the head-up display
         viewStates.add(ViewState(" ", " ", " ", "text_wall", "", null, null))
-        viewStates.add(
-                ViewState(
-                        " ",
-                        " ",
-                        " ",
-                        "text_wall",
-                        "\$TIME12$ \$DATE$ \$GBATT$ \$CONNECTION_STATUS$",
-                        null,
-                        null
-                )
-        )
         viewStates.add(ViewState(" ", " ", " ", "text_wall", "", null, null))
-        viewStates.add(
-                ViewState(
-                        " ",
-                        " ",
-                        " ",
-                        "text_wall",
-                        "\$TIME12$ \$DATE$ \$GBATT$ \$CONNECTION_STATUS$",
-                        null,
-                        null
-                )
-        )
+        viewStates.add(ViewState(" ", " ", " ", "text_wall", "", null, null))
+        viewStates.add(ViewState(" ", " ", " ", "text_wall", "", null, null))
     }
 
     private fun statesEqual(s1: ViewState, s2: ViewState): Boolean {
@@ -728,12 +708,16 @@ class CoreManager {
 
     fun sendCurrentState() {
         val hUp = GlassesStore.get("glasses", "headUp") as? Boolean ?: false
-        // Bridge.log("MAN: sendCurrentState(): $isHeadUp")
         if (screenDisabled) {
             return
         }
 
-        // executor.execute {
+        // Skip text_wall only when our BMP is actually on-screen (prevents flicker)
+        if (dashboardManager?.isCurrentlyDisplaying == true) {
+            Bridge.log("MAN: sendCurrentState() skipped — BMP dashboard is on-screen")
+            return
+        }
+
         var currentViewState: ViewState
         if (hUp) {
             currentViewState = viewStates[1]
@@ -766,12 +750,16 @@ class CoreManager {
 
         when (currentViewState.layoutType) {
             "text_wall" -> {
-                if (sgc is com.mentra.core.sgcs.G1 &&
-                    com.mentra.core.hebrew.HebrewTextRenderer.containsHebrew(currentViewState.text)) {
+                val isG1 = sgc is com.mentra.core.sgcs.G1
+                val hasHebrew = com.mentra.core.hebrew.HebrewTextRenderer.containsHebrew(currentViewState.text)
+                if (isG1 && hasHebrew) {
+                    Bridge.log("MAN: HEBREW INTERCEPT in text_wall: '${currentViewState.text.take(50)}'")
                     val bmpData = com.mentra.core.hebrew.HebrewTextRenderer.renderText(currentViewState.text)
                     if (bmpData != null) {
+                        Bridge.log("MAN: Sending Hebrew BMP (${bmpData.size} bytes) to G1")
                         (sgc as com.mentra.core.sgcs.G1).displayBitmapImage(bmpData)
                     } else {
+                        Bridge.log("MAN: Hebrew BMP render failed, falling back to text")
                         sgc?.sendTextWall(currentViewState.text)
                     }
                 } else {
@@ -1039,27 +1027,43 @@ class CoreManager {
     }
 
     private fun handleG1Ready() {
-        Bridge.log("MAN: G1 ready — activating Hebrew features")
+        Bridge.log("MAN: ========== G1 READY — activating Hebrew features ==========")
 
         // Auto-activate Hebrew notification mirroring
         try {
             val ctx = Bridge.getContext()
             hebrewNotifManager = com.mentra.core.hebrew.HebrewNotificationManager.getInstance()
+            Bridge.log("MAN: HebrewNotificationManager instance obtained, calling activate()")
             hebrewNotifManager?.activate(ctx)
-            Bridge.log("MAN: Hebrew notification mirroring auto-activated")
+            Bridge.log("MAN: Hebrew notification mirroring auto-activated, isActive=${hebrewNotifManager?.isFeatureActive}")
         } catch (e: Exception) {
-            Bridge.log("MAN: Failed to activate Hebrew notifications: ${e.message}")
+            Bridge.log("MAN: FAILED to activate Hebrew notifications: ${e.message}")
+            e.printStackTrace()
         }
 
-        // Auto-activate rich dashboard
+        // Apply stored display position BEFORE activating dashboard (0x26 must precede BMP)
+        try {
+                    val h = (GlassesStore.store.get("core", "dashboard_height") as? Number)?.toInt() ?: 5
+                    val d = (GlassesStore.store.get("core", "dashboard_depth") as? Number)?.toInt() ?: 5
+            sgc?.setDashboardPosition(h, d)
+            Bridge.log("MAN: Applied stored display position: height=$h, depth=$d")
+        } catch (e: Exception) {
+            Bridge.log("MAN: Failed to apply display position: ${e.message}")
+        }
+
+        // Auto-activate rich dashboard (sends first BMP after position is set)
         try {
             val ctx = Bridge.getContext()
             dashboardManager = com.mentra.core.dashboard.DashboardManager.getInstance()
+            Bridge.log("MAN: DashboardManager instance obtained, calling activate()")
             dashboardManager?.activate(ctx)
             Bridge.log("MAN: Rich dashboard auto-activated")
         } catch (e: Exception) {
-            Bridge.log("MAN: Failed to activate dashboard: ${e.message}")
+            Bridge.log("MAN: FAILED to activate dashboard: ${e.message}")
+            e.printStackTrace()
         }
+
+        Bridge.log("MAN: ========== G1 Hebrew feature activation complete ==========")
     }
 
     private fun handleMach1Ready() {
@@ -1074,9 +1078,12 @@ class CoreManager {
     // MARK: - Network Command handlers
 
     fun displayText(params: Map<String, Any>) {
+        if (dashboardManager?.isFeatureActive == true && headUp) {
+            Bridge.log("MAN: displayText() blocked — dashboard is active")
+            return
+        }
         (params["text"] as? String)?.let { text ->
             Bridge.log("MAN: Displaying text: $text")
-            // If the text contains Hebrew and we're on G1, render as BMP instead
             if (com.mentra.core.features.CaptionsHebrewBridge.interceptDisplayText(text)) {
                 return
             }
@@ -1118,7 +1125,13 @@ class CoreManager {
 
         viewStates[stateIndex] = newViewState
         val hUp = headUp && contextualDashboard
-        // send the state we just received if the user is currently in that state:
+
+        // When our custom dashboard is actively displaying, block all cloud-pushed updates
+        if (dashboardManager?.isFeatureActive == true && (dashboardManager?.isCurrentlyDisplaying == true || hUp)) {
+            Bridge.log("MAN: displayEvent() skipped — custom dashboard is active")
+            return
+        }
+
         if (stateIndex == 0 && !hUp) {
             sendCurrentState()
         } else if (stateIndex == 1 && hUp) {

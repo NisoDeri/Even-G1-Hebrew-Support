@@ -36,19 +36,19 @@ export default function ScreenSettingsScreen() {
       <View className="gap-6 pt-6">
         <SliderSetting
           label="Display Depth"
-          subtitle="Adjust how far the content appears from you."
+          subtitle="Adjust how far the content appears from you (1=close, 9=far)."
           value={dashboardDepth ?? 5}
           min={1}
-          max={5}
+          max={9}
           onValueChange={(_value) => {}}
           onValueSet={setDashboardDepth}
         />
 
         <SliderSetting
           label="Display Height"
-          subtitle="Adjust the vertical position of the content."
+          subtitle="Adjust the vertical position of the content (0=low, 8=high)."
           value={dashboardHeight ?? 4}
-          min={1}
+          min={0}
           max={8}
           onValueChange={(_value) => {}}
           onValueSet={setDashboardHeight}

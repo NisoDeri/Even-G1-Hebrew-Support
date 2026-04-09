@@ -308,6 +308,19 @@ class MantleManager {
       )
 
       this.subs.push(
+        CoreModule.addListener("display_event", (event) => {
+          try {
+            const parsed = typeof event.body === "string" ? JSON.parse(event.body) : event.body
+            if (parsed?.layout?.layoutType === "bitmap_view") {
+              useDisplayStore.getState().setNativeBmpEvent(JSON.stringify(parsed))
+            } else if (parsed?.layout) {
+              useDisplayStore.getState().setDisplayEvent(JSON.stringify(parsed))
+            }
+          } catch (_e) { /* ignore parse errors */ }
+        }),
+      )
+
+      this.subs.push(
         CoreModule.addListener("touch_event", (event) => {
           const deviceModel = event.device_model ?? "Mentra Live"
           const gestureName = event.gesture_name ?? "unknown"
@@ -651,8 +664,10 @@ class MantleManager {
   public async handle_head_up(isUp: boolean) {
     socketComms.sendHeadPosition(isUp)
 
-    // Only switch to dashboard view if contextual dashboard is enabled
-    // Otherwise, always show main view regardless of head position
+    if (!isUp) {
+      useDisplayStore.getState().clearNativeBmp()
+    }
+
     const contextualDashboardEnabled = await useSettingsStore.getState().getSetting(SETTINGS.contextual_dashboard.key)
 
     if (isUp && contextualDashboardEnabled) {

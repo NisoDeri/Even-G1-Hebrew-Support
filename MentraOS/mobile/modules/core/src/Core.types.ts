@@ -260,6 +260,7 @@ export type CoreModuleEvents = {
   mtk_update_complete: (event: MtkUpdateCompleteEvent) => void
   ota_update_available: (event: OtaUpdateAvailableEvent) => void
   ota_progress: (event: OtaProgressEvent) => void
+  display_event: (event: {body: string}) => void
   hebrew_notification_displayed: (event: HebrewNotificationDisplayedEvent) => void
 }
 
