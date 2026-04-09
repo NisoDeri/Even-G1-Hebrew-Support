@@ -580,6 +580,24 @@ export const SETTINGS: Record<string, Setting> = {
     writable: true,
     persist: true,
   },
+  notification_dismiss_seconds: {
+    key: "notification_dismiss_seconds",
+    defaultValue: () => 10,
+    writable: true,
+    persist: true,
+  },
+  health_step_goal: {
+    key: "health_step_goal",
+    defaultValue: () => 10000,
+    writable: true,
+    persist: true,
+  },
+  notification_dnd: {
+    key: "notification_dnd",
+    defaultValue: () => false,
+    writable: true,
+    persist: true,
+  },
   // OTA update dismissal - stores the version code user dismissed (not persisted so resets on app restart)
   dismissed_ota_version: {
     key: "dismissed_ota_version",
@@ -655,6 +673,9 @@ const CORE_SETTINGS_KEYS: string[] = [
   SETTINGS.hebrew_mirroring_enabled.key,
   SETTINGS.hebrew_image_for_latin.key,
   SETTINGS.hebrew_mirror_apps.key,
+  SETTINGS.notification_dismiss_seconds.key,
+  SETTINGS.health_step_goal.key,
+  SETTINGS.notification_dnd.key,
 ]
 
 // const PER_GLASSES_SETTINGS_KEYS: string[] = [SETTINGS.preferred_mic.key]

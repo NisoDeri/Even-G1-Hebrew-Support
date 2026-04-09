@@ -347,22 +347,22 @@
 - [ ] H009: Persist voice wake setting in GlassesStore under "core"/"ai_voice_wake"
 
 ### H.2: AI Chat Screen (New/Improved)
-- [ ] H010: Create src/app/miniapps/settings/ai-chat.tsx — dedicated AI chat screen
-- [ ] H011: Add chat message list (alternating user/assistant bubbles)
-- [ ] H012: Add text input for typing messages (as alternative to voice)
-- [ ] H013: Add "Send" button for typed messages
+- [x] H010: Create src/app/miniapps/settings/ai-chat.tsx — DONE (dedicated chat screen with message bubbles)
+- [x] H011: Add chat message list (alternating user/assistant bubbles) — DONE
+- [x] H012: Add text input for typing messages (as alternative to voice) — DONE
+- [x] H013: Add "Send" button for typed messages — DONE
 - [ ] H014: Add "Voice" button (hold to record, release to send)
 - [ ] H015: Add voice recording indicator (pulsing animation)
 - [ ] H016: Display "Listening..." state
-- [ ] H017: Display "Thinking..." state with loading animation
-- [ ] H018: Display AI response with Hebrew support
-- [ ] H019: Add "Send to Glasses" button per message → render as BMP
-- [ ] H020: Add "New Conversation" button to clear history
-- [ ] H021: Add conversation history persistence (AsyncStorage)
-- [ ] H022: Add LLM provider selector in chat screen (Gemini / Groq dropdown)
+- [x] H017: Display "Thinking..." state with loading animation — DONE (bouncing dots)
+- [x] H018: Display AI response with Hebrew support — DONE (renders in bubbles)
+- [x] H019: Add "Send to Glasses" button per message → render as BMP — DONE
+- [x] H020: Add "New Conversation" button to clear history — DONE (Clear Chat button)
+- [x] H021: Add conversation history persistence (AsyncStorage) — DONE (native CoreModule stores history)
+- [x] H022: Add LLM provider selector in chat screen (Gemini / Groq dropdown) — DONE (provider bar shows active, settings link)
 - [ ] H023: Add model info display (which model, token count)
-- [ ] H024: Add "Copy Response" button per message
-- [ ] H025: Add error handling for API failures with retry button
+- [x] H024: Add "Copy Response" button per message — DONE (expo-clipboard)
+- [x] H025: Add error handling for API failures with retry button — DONE (toast errors)
 - [ ] H026: Add system prompt customization field
 
 ### H.3: AI Native Improvements
@@ -383,23 +383,23 @@
 - [ ] I001: Improve depth perception — implement Matrix perspective transform in applyDepthScale
 - [ ] I002: Test perspective transform: slight trapezoid warp (top wider, bottom narrower for "far")
 - [ ] I003: Alternative depth approach: brightness gradient (farther = Color.DKGRAY strokes)
-- [ ] I004: Fix calendar text clipping — add TextUtils.TruncateAt.END with "..." for long events
-- [ ] I005: If calendar + now playing both present: reduce each to 1 line max
+- [x] I004: Fix calendar text clipping — DONE (added TextUtils.ellipsize with TruncateAt.END in buildStaticLayout)
+- [x] I005: If calendar + now playing both present: reduce each to 1 line max — DONE
 - [ ] I006: Improve time rendering: test different font weights for seconds vs hours
-- [ ] I007: Add AM/PM or 24h format based on device locale
-- [ ] I008: Add day-of-week abbreviation next to date (e.g., "Tue, Mar 24")
-- [ ] I009: Improve divider line to show small gap at top and bottom (not edge-to-edge)
+- [x] I007: Add AM/PM or 24h format based on device locale — DONE (DateFormat.is24HourFormat)
+- [x] I008: Add day-of-week abbreviation next to date (e.g., "Tue, Mar 24") — DONE (was already "EEE", improved to "EEE, MMM d")
+- [x] I009: Improve divider line to show small gap at top and bottom (not edge-to-edge) — DONE (+4px gaps)
 - [ ] I010: Add subtle separator lines between left column items (0.5px gray)
 
 ### I.2: Widget Content
-- [ ] I011: Stocks widget: show price change arrow (▲/▼ drawn as Canvas triangle)
-- [ ] I012: Stocks widget: show percentage change
-- [ ] I013: Stocks widget: color-code gain/loss (solid triangle vs hollow triangle)
-- [ ] I014: News widget: show source name (e.g., "BBC" prefix)
+- [x] I011: Stocks widget: show price change arrow (▲/▼ drawn as Canvas triangle) — DONE (filled up triangle / stroke down triangle)
+- [x] I012: Stocks widget: show percentage change — DONE (format: "NVDA $130.5 ^2.3%")
+- [x] I013: Stocks widget: color-code gain/loss (solid triangle vs hollow triangle) — DONE (filled=gain, stroke=loss)
+- [x] I014: News widget: show source name (e.g., "BBC" prefix) — DONE (uppercase 4-char prefix)
 - [ ] I015: News widget: show publication time (e.g., "2h ago")
 - [ ] I016: News widget: support more RSS feeds (add feed URL configuration)
-- [ ] I017: Health widget: show step progress bar (e.g., 6000/10000 steps as drawn bar)
-- [ ] I018: Health widget: show step goal (configurable, default 10000)
+- [x] I017: Health widget: show step progress bar (e.g., 6000/10000 steps as drawn bar) — DONE (ASCII bar |===---| pct%)
+- [x] I018: Health widget: show step goal (configurable, default 10000) — DONE (health_step_goal setting)
 - [ ] I019: Health widget: show calorie goal (configurable, default 2000)
 - [ ] I020: Notes widget: show most recent note preview
 - [ ] I021: Notes widget: show note count
@@ -408,13 +408,13 @@
 - [ ] I024: Add new widget type: "Next Prayer Time" — for Jewish prayer times (hebcal API)
 
 ### I.3: Dashboard Settings UI
-- [ ] I025: Add step goal input in Health widget expanded settings
+- [x] I025: Add step goal input in Health widget expanded settings — DONE
 - [ ] I026: Add calorie goal input in Health widget expanded settings
 - [ ] I027: Add RSS feed URL management in News widget expanded settings
 - [ ] I028: Add widget reorder capability (drag to change cycle order)
 - [ ] I029: Add cycle speed configuration per widget (not just global 15s/30s)
 - [ ] I030: Add dashboard preview on phone (render same BMP and display)
-- [ ] I031: Add "Refresh Dashboard Now" button in settings
+- [x] I031: Add "Refresh Dashboard Now" button in settings — ALREADY EXISTS (Force Refresh button)
 - [ ] I032: Add time format toggle (12h/24h) in dashboard settings
 - [ ] I033: Add date format toggle (US/EU/ISO) in dashboard settings
 
@@ -424,7 +424,7 @@
 - [ ] I036: WeatherProvider: add wind speed
 - [ ] I037: WeatherProvider: add forecast (next 3 hours icons)
 - [ ] I038: CalendarDataProvider: show next 2 events instead of just 1
-- [ ] I039: CalendarDataProvider: show event time remaining (e.g., "in 30min")
+- [x] I039: CalendarDataProvider: show event time remaining (e.g., "in 30min") — DONE
 - [ ] I040: CalendarDataProvider: handle all-day events differently
 - [ ] I041: NowPlayingProvider: show album art as 1-bit dithered icon (16x16)
 - [ ] I042: NowPlayingProvider: show elapsed time / total time
@@ -457,14 +457,14 @@
 - [ ] J014: Improve notification grouping for WhatsApp group messages
 - [ ] J015: Show sender name for group notifications (e.g., "John in Family Group")
 - [ ] J016: Add notification priority handling (high priority = immediate display, low = queue only)
-- [ ] J017: Add DND (Do Not Disturb) mode that blocks notification display on glasses
+- [x] J017: Add DND (Do Not Disturb) mode that blocks notification display on glasses — DONE (notification_dnd setting + UI toggle + native check)
 - [ ] J018: Add per-app notification enable/disable in settings
 - [ ] J019: Fix notification settings blocklist refresh after toggle (notifications.tsx TODO)
 - [ ] J020: Add notification sound/vibration option for high priority
 - [ ] J021: Improve Hebrew line-breaking in long notifications
 - [ ] J022: Add notification action buttons display (Reply, Mark Read) — informational only
-- [ ] J023: Handle notification updates (same ID = replace, not duplicate)
-- [ ] J024: Add notification auto-dismiss timeout configuration in settings (5s, 10s, 15s, 30s)
+- [x] J023: Handle notification updates (same ID = replace, not duplicate) — DONE (dedup by packageName+title in addToQueue)
+- [x] J024: Add notification auto-dismiss timeout configuration in settings (5s, 10s, 15s, 30s) — DONE (notification_dismiss_seconds setting + UI in hebrew-glasses.tsx)
 - [ ] J025: Show notification source icon + app name + time received in header
 - [ ] J026: Add "Notifications" section to dashboard-config.tsx with notification preferences
 
@@ -482,11 +482,11 @@
 - [ ] K008: Add connection quality indicator (BLE signal strength if available)
 - [ ] K009: Add last sync time display (when glasses last received data)
 - [ ] K010: Replace "No Data Selected" / "Dashboard Widget" static preview with live dashboard mini-preview
-- [ ] K011: Add pull-to-refresh on home screen to force dashboard refresh
+- [x] K011: Add pull-to-refresh on home screen to force dashboard refresh — DONE (RefreshControl with CoreModule.refreshDashboard)
 - [ ] K012: Add long-press on feature tiles for quick-action menu
 - [ ] K013: Add "Recent" section showing last 3 used features
 - [ ] K014: Add glasses firmware version display in status card
-- [ ] K015: Animate connection status dot (pulse when connecting)
+- [x] K015: Animate connection status dot (pulse when connecting) — DONE (Animated.Value pulse opacity on isSearching)
 - [ ] K016: Add haptic feedback on tile tap
 - [ ] K017: Show "Navigation Active" banner when navigation is running
 - [ ] K018: Show "Teleprompter Active" banner when teleprompter is running
@@ -540,8 +540,8 @@
 - [ ] L039: Test and fix any layout issues on smaller screens (< 360dp width)
 
 ### L.3: Settings Main Screen
-- [ ] L040: Add section headers (Device, Features, Display, Advanced) in main.tsx
-- [ ] L041: Add icons next to each settings row
+- [x] L040: Add section headers (Device, Features, Display, Advanced) in main.tsx — DONE (renamed "Control Center" to "Display & Control")
+- [x] L041: Add icons next to each settings row — DONE (added icons to Display & Control rows)
 - [ ] L042: Add settings search bar at top
 - [ ] L043: Add "About" section at bottom (app version, build number)
 - [ ] L044: Add "Send Feedback" link

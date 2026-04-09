@@ -1,6 +1,6 @@
 import CoreModule from "core"
 import {useState, useEffect, useCallback} from "react"
-import {View, ScrollView, TextInput, Pressable, FlatList, ActivityIndicator, Image, Platform} from "react-native"
+import {View, ScrollView, TextInput, Pressable, FlatList, ActivityIndicator, Image, Platform, TouchableOpacity} from "react-native"
 import Toast from "react-native-toast-message"
 
 import {Screen, Text, Header, Switch} from "@/components/ignite"
@@ -33,6 +33,8 @@ export default function HebrewGlassesScreen() {
   const [mirrorApps, setMirrorApps] = useSetting(SETTINGS.hebrew_mirror_apps.key)
   const [hebrewImageEnabled, setHebrewImageEnabled] = useSetting(SETTINGS.hebrew_mirroring_enabled.key)
   const [imageForLatin, setImageForLatin] = useSetting(SETTINGS.hebrew_image_for_latin.key)
+  const [dismissTimeout, setDismissTimeout] = useSetting("notification_dismiss_seconds")
+  const [dndMode, setDndMode] = useSetting("notification_dnd")
   const [queue, setQueue] = useState<QueueEntry[]>([])
   const [testText, setTestText] = useState("שלום עולם! זהו טקסט ניסיון בעברית 🇮🇱")
   const [apps, setApps] = useState<InstalledApp[]>([])
@@ -179,6 +181,59 @@ export default function HebrewGlassesScreen() {
               </Text>
             </View>
             <Switch value={!!imageForLatin} onValueChange={(v) => setImageForLatin(v)} />
+          </View>
+
+          <View
+            style={{
+              flexDirection: "row",
+              justifyContent: "space-between",
+              alignItems: "center",
+              padding: 16,
+              borderBottomWidth: 1,
+              borderBottomColor: theme.colors.border,
+            }}>
+            <View style={{flex: 1, marginRight: 12}}>
+              <Text style={{fontSize: 14, fontWeight: "500", color: theme.colors.text}}>
+                Do Not Disturb
+              </Text>
+              <Text style={{fontSize: 12, color: theme.colors.textDim, marginTop: 2}}>
+                Block all notification display on glasses
+              </Text>
+            </View>
+            <Switch value={!!dndMode} onValueChange={(v) => setDndMode(v)} />
+          </View>
+
+          <View style={{
+            padding: 16,
+            borderBottomWidth: 1,
+            borderBottomColor: theme.colors.border,
+          }}>
+            <Text style={{fontSize: 14, fontWeight: "500", color: theme.colors.text, marginBottom: 8}}>
+              Auto-dismiss timeout
+            </Text>
+            <View style={{flexDirection: "row", gap: 6}}>
+              {[5, 10, 15, 30].map((sec) => {
+                const current = (typeof dismissTimeout === "number" ? dismissTimeout : 10)
+                const isSelected = current === sec
+                return (
+                  <TouchableOpacity
+                    key={sec}
+                    onPress={() => setDismissTimeout(sec)}
+                    style={{
+                      flex: 1,
+                      backgroundColor: isSelected ? "#3A3820" : "#1C1C1E",
+                      borderRadius: 8,
+                      paddingVertical: 8,
+                      alignItems: "center",
+                    }}>
+                    <Text style={{
+                      color: isSelected ? "#FEF991" : "#888",
+                      fontSize: 12, fontWeight: "600",
+                    }}>{sec}s</Text>
+                  </TouchableOpacity>
+                )
+              })}
+            </View>
           </View>
 
           <Pressable

@@ -56,7 +56,10 @@ class NewsProvider {
     }
 
     fun formatForDisplay(headlines: List<NewsHeadline>): List<String> {
-        return headlines.map { "\u2022 ${it.title}" }
+        return headlines.map { h ->
+            val src = h.source.uppercase().take(4)
+            "$src: ${h.title}"
+        }
     }
 
     private fun fetchRss(feedUrl: String, maxItems: Int): List<NewsHeadline> {

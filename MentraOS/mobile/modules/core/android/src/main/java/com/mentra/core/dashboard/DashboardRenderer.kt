@@ -11,6 +11,7 @@ import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.TextUtils
 import com.mentra.core.Bridge
 import com.mentra.core.GlassesStore
 import com.mentra.core.utils.BitmapJavaUtils
@@ -135,8 +136,9 @@ class DashboardRenderer {
             color = Color.BLACK
             strokeWidth = 2f
         }
-        val top = getTopPad().toFloat()
-        canvas.drawLine(x.toFloat(), top, x.toFloat(), (DISPLAY_HEIGHT - BOTTOM_PAD).toFloat(), paint)
+        val top = getTopPad().toFloat() + 4f
+        val bottom = (DISPLAY_HEIGHT - BOTTOM_PAD - 4).toFloat()
+        canvas.drawLine(x.toFloat(), top, x.toFloat(), bottom, paint)
     }
 
     private fun drawLeftColumn(canvas: Canvas, data: DashboardData, dividerX: Int) {
@@ -169,10 +171,11 @@ class DashboardRenderer {
 
         y += META_SIZE + 3f
 
-        // Row 3: Calendar event
+        // Row 3: Calendar event (reduce to 1 line if now playing also present)
         if (data.nextEvent != null) {
             val eventPaint = createTextPaint(INFO_SIZE, FONT_REGULAR)
-            val layout = buildStaticLayout(data.nextEvent, eventPaint, colWidth, 2)
+            val maxEventLines = if (data.nowPlaying != null) 1 else 2
+            val layout = buildStaticLayout(data.nextEvent, eventPaint, colWidth, maxEventLines)
             canvas.save()
             canvas.translate(PAD_H.toFloat(), y)
             layout.draw(canvas)
@@ -210,13 +213,52 @@ class DashboardRenderer {
         val bodyPaint = createTextPaint(WIDGET_BODY_SIZE, FONT_REGULAR)
         for (line in widget.lines) {
             if (y + WIDGET_BODY_SIZE > DISPLAY_HEIGHT - BOTTOM_PAD) break
-            val layout = buildStaticLayout(line, bodyPaint, colWidth, 2)
-            canvas.save()
-            canvas.translate(startX.toFloat(), y)
-            layout.draw(canvas)
-            canvas.restore()
-            y += layout.height + 2f
+
+            // Draw stock arrows as Canvas triangles (^ and v markers)
+            if (widget.type == WidgetType.STOCKS && (line.contains("^") || line.contains("v"))) {
+                drawStockLine(canvas, line, startX.toFloat(), y, bodyPaint)
+                y += WIDGET_BODY_SIZE + 2f
+            } else {
+                val layout = buildStaticLayout(line, bodyPaint, colWidth, 2)
+                canvas.save()
+                canvas.translate(startX.toFloat(), y)
+                layout.draw(canvas)
+                canvas.restore()
+                y += layout.height + 2f
+            }
         }
+    }
+
+    private fun drawStockLine(canvas: Canvas, line: String, x: Float, y: Float, paint: TextPaint) {
+        val isUp = line.contains("^")
+        val cleaned = line.replace("^", "").replace("v", "")
+        canvas.drawText(cleaned, x, y + WIDGET_BODY_SIZE, paint)
+
+        // Draw triangle arrow after the price
+        val parts = line.split(" ")
+        val preParts = parts.takeWhile { !it.contains("^") && !it.contains("v") }
+        val preText = preParts.joinToString(" ") + " "
+        val arrowX = x + paint.measureText(preText)
+        val arrowY = y + WIDGET_BODY_SIZE - 4f
+        val arrowSize = 5f
+
+        val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            style = if (isUp) Paint.Style.FILL else Paint.Style.STROKE
+            strokeWidth = 1.5f
+        }
+        val path = Path()
+        if (isUp) {
+            path.moveTo(arrowX, arrowY - arrowSize)
+            path.lineTo(arrowX - arrowSize, arrowY + arrowSize)
+            path.lineTo(arrowX + arrowSize, arrowY + arrowSize)
+        } else {
+            path.moveTo(arrowX, arrowY + arrowSize)
+            path.lineTo(arrowX - arrowSize, arrowY - arrowSize)
+            path.lineTo(arrowX + arrowSize, arrowY - arrowSize)
+        }
+        path.close()
+        canvas.drawPath(path, arrowPaint)
     }
 
     /**
@@ -334,8 +376,9 @@ class DashboardRenderer {
     }
 
     private fun buildStaticLayout(text: String, paint: TextPaint, width: Int, maxLines: Int = 5): StaticLayout {
+        val ellipsized = TextUtils.ellipsize(text, paint, (width * maxLines).toFloat(), TextUtils.TruncateAt.END)
         return StaticLayout.Builder
-            .obtain(text, 0, text.length, paint, width)
+            .obtain(ellipsized, 0, ellipsized.length, paint, width)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setLineSpacing(0f, 1.0f)
             .setIncludePad(false)

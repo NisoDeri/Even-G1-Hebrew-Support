@@ -1,6 +1,6 @@
 import {useFocusEffect} from "@react-navigation/native"
 import {useCallback, useEffect, useRef, useState} from "react"
-import {Platform, ScrollView, View, Image, TouchableOpacity, Dimensions} from "react-native"
+import {Platform, ScrollView, View, Image, TouchableOpacity, Dimensions, RefreshControl, Animated} from "react-native"
 import {LinearGradient} from "expo-linear-gradient"
 
 import {Icon, Text} from "@/components/ignite"
@@ -108,6 +108,8 @@ export default function Homepage() {
   const insets = useSaferAreaInsets()
   const [silentMode, setSilentMode] = useState(false)
   const [notifCount, setNotifCount] = useState(0)
+  const [refreshing, setRefreshing] = useState(false)
+  const pulseAnim = useRef(new Animated.Value(1)).current
 
   useEffect(() => {
     const refreshNotifCount = async () => {
@@ -119,6 +121,33 @@ export default function Homepage() {
     refreshNotifCount()
     const interval = setInterval(refreshNotifCount, 5000)
     return () => clearInterval(interval)
+  }, [])
+
+  // K015: Pulse animation for "connecting" state
+  useEffect(() => {
+    if (isSearching) {
+      const loop = Animated.loop(
+        Animated.sequence([
+          Animated.timing(pulseAnim, {toValue: 0.3, duration: 800, useNativeDriver: true}),
+          Animated.timing(pulseAnim, {toValue: 1, duration: 800, useNativeDriver: true}),
+        ])
+      )
+      loop.start()
+      return () => loop.stop()
+    } else {
+      pulseAnim.setValue(1)
+    }
+  }, [isSearching])
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true)
+    try {
+      await CoreModule.refreshDashboard()
+      const queue = await CoreModule.getHebrewNotificationQueue()
+      setNotifCount(queue?.length ?? 0)
+    } catch {}
+    refreshApplets()
+    setRefreshing(false)
   }, [])
 
   useFocusEffect(
@@ -188,7 +217,10 @@ export default function Homepage() {
       <ScrollView
         contentContainerStyle={{paddingBottom: 100}}
         showsVerticalScrollIndicator={false}
-        style={{flex: 1}}>
+        style={{flex: 1}}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#FEF991" colors={["#FEF991"]} />
+        }>
         <View style={{paddingTop: insets.top + 8, paddingHorizontal: 16}}>
           {debugCoreStatusBarEnabled && <CoreStatusBar />}
 
@@ -256,11 +288,11 @@ export default function Homepage() {
                   </View>
                 </View>
               ) : (
-                <View style={{alignItems: "center"}}>
-                  <Text style={{color: "#555", fontSize: 12}}>
+                <Animated.View style={{alignItems: "center", opacity: isSearching ? pulseAnim : 1}}>
+                  <Text style={{color: isSearching ? "#FEF991" : "#555", fontSize: 12}}>
                     {isSearching ? "Connecting to glasses..." : "Glasses not connected"}
                   </Text>
-                </View>
+                </Animated.View>
               )}
             </View>
             {/* Distance indicator (reads from depth setting) */}
@@ -369,7 +401,7 @@ export default function Homepage() {
             </FeatureTile>
 
             {/* AI Assistant */}
-            <FeatureTile icon="world-download" label="AI Assistant" onPress={() => push("/miniapps/settings/ai-config")} accentColor="#FEF991">
+            <FeatureTile icon="world-download" label="AI Assistant" onPress={() => push("/miniapps/settings/ai-chat")} accentColor="#FEF991">
               <View>
                 <Icon name="world-download" size={24} color="#FEF991" />
               </View>

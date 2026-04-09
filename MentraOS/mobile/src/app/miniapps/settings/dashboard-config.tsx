@@ -36,11 +36,14 @@ export default function DashboardConfigScreen() {
   const [tickerInput, setTickerInput] = useState("")
   const [cityInput, setCityInput] = useState("")
   const [expandedWidget, setExpandedWidget] = useState<string | null>(null)
+  const [stepGoal, setStepGoal] = useSetting("health_step_goal")
+  const [stepGoalInput, setStepGoalInput] = useState("")
 
   useEffect(() => {
     checkActiveState()
     setTickerInput(Array.isArray(stockTickers) ? stockTickers.join(", ") : "")
     setCityInput(typeof weatherCity === "string" ? weatherCity : "Kiryat Ata")
+    setStepGoalInput(typeof stepGoal === "number" ? String(stepGoal) : "10000")
   }, [])
 
   const checkActiveState = async () => {
@@ -158,7 +161,7 @@ export default function DashboardConfigScreen() {
           {WIDGET_OPTIONS.map((w, idx) => {
             const enabled = activeWidgets.includes(w.id)
             const isExpanded = expandedWidget === w.id
-            const hasSettings = w.id === "stocks" || w.id === "news"
+            const hasSettings = w.id === "stocks" || w.id === "news" || w.id === "health"
             const isLast = idx === WIDGET_OPTIONS.length - 1
 
             return (
@@ -219,6 +222,37 @@ export default function DashboardConfigScreen() {
                     <Text style={{color: "#888", fontSize: 12}}>
                       News feeds from RSS. Left tap on glasses scrolls through headlines.
                     </Text>
+                  </View>
+                )}
+
+                {/* Expanded settings for Health */}
+                {isExpanded && w.id === "health" && (
+                  <View style={{paddingHorizontal: 16, paddingBottom: 14, backgroundColor: "#252527"}}>
+                    <Text style={{color: "#888", fontSize: 12, marginBottom: 8}}>Daily Step Goal</Text>
+                    <TextInput
+                      value={stepGoalInput}
+                      onChangeText={setStepGoalInput}
+                      keyboardType="numeric"
+                      placeholder="10000"
+                      placeholderTextColor="#555"
+                      style={{
+                        backgroundColor: "#1C1C1E", borderRadius: 8, padding: 10,
+                        fontSize: 14, color: "#E8E8E8",
+                      }}
+                    />
+                    <TouchableOpacity
+                      onPress={() => {
+                        const val = parseInt(stepGoalInput, 10) || 10000
+                        setStepGoal(val)
+                        CoreModule.refreshDashboard().catch(() => {})
+                        Toast.show({type: "success", text1: `Step goal set to ${val.toLocaleString()}`})
+                      }}
+                      style={{
+                        backgroundColor: "#3A3820", borderRadius: 8, padding: 10,
+                        alignItems: "center", marginTop: 8,
+                      }}>
+                      <Text style={{color: "#FEF991", fontWeight: "600", fontSize: 13}}>Save Goal</Text>
+                    </TouchableOpacity>
                   </View>
                 )}
               </View>

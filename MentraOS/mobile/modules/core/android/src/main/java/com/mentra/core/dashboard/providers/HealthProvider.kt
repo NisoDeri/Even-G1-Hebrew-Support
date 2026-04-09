@@ -71,10 +71,20 @@ class HealthProvider(private val context: Context) {
     fun formatForDisplay(data: HealthData): List<String> {
         val stepsStr = "%,d".format(data.steps)
         val calStr = "%,.0f".format(data.caloriesBurned)
+        val stepGoal = getStepGoal()
+        val pct = ((data.steps.toDouble() / stepGoal) * 100).toInt().coerceAtMost(100)
+        val barLen = 10
+        val filled = (pct * barLen / 100).coerceIn(0, barLen)
+        val bar = "|" + "=".repeat(filled) + "-".repeat(barLen - filled) + "| $pct%"
         return listOf(
             "$stepsStr steps",
+            bar,
             "$calStr kcal"
         )
+    }
+
+    private fun getStepGoal(): Long {
+        return (com.mentra.core.GlassesStore.get("core", "health_step_goal") as? Number)?.toLong() ?: 10000L
     }
 
     private fun fetchTodayData(): HealthData? {

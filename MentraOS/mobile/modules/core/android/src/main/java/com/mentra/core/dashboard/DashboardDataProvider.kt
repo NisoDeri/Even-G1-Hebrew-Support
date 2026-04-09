@@ -1,6 +1,7 @@
 package com.mentra.core.dashboard
 
 import android.content.Context
+import android.text.format.DateFormat
 import com.mentra.core.Bridge
 import com.mentra.core.GlassesStore
 import com.mentra.core.dashboard.providers.*
@@ -22,8 +23,9 @@ class DashboardDataProvider(private val context: Context) {
     private var newsItemIndex = 0
 
     fun collectData(): DashboardData {
-        val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
-        val dateFormat = SimpleDateFormat("EEE MMM d", Locale.ENGLISH)
+        val is24h = DateFormat.is24HourFormat(context)
+        val timeFormat = SimpleDateFormat(if (is24h) "HH:mm" else "h:mm a", Locale.getDefault())
+        val dateFormat = SimpleDateFormat("EEE, MMM d", Locale.ENGLISH)
         val now = Date()
 
         val batteryPercent = getBatteryPercent()

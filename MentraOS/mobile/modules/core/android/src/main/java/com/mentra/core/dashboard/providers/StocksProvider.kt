@@ -42,10 +42,10 @@ class StocksProvider {
 
     fun formatForDisplay(quotes: List<StockQuote>): List<String> {
         return quotes.map { q ->
-            val sign = if (q.change >= 0) "+" else ""
             val priceStr = if (q.currentPrice > 0) "$${String.format("%.1f", q.currentPrice)}" else "--"
-            val changeStr = if (q.currentPrice > 0) "(${sign}${String.format("%.1f", q.changePercent)}%)" else ""
-            "${q.symbol}  $priceStr $changeStr"
+            val arrow = if (q.change > 0) "^" else if (q.change < 0) "v" else "="
+            val pctStr = if (q.currentPrice > 0) "${String.format("%.1f", q.changePercent)}%" else ""
+            "${q.symbol} $priceStr $arrow$pctStr"
         }
     }
 

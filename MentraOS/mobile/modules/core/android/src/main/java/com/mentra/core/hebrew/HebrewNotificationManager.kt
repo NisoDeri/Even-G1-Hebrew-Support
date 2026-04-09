@@ -59,7 +59,8 @@ class HebrewNotificationManager private constructor() :
     @Volatile private var isSending = false
     private val unreadCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private var dismissTask: java.util.concurrent.ScheduledFuture<*>? = null
-    private val notifDisplaySeconds = 10L
+    private val notifDisplaySeconds: Long
+        get() = (GlassesStore.get("core", "notification_dismiss_seconds") as? Number)?.toLong() ?: 10L
 
     val queueSize: Int get() = queue.size
     val isFeatureActive: Boolean get() = isActive
@@ -93,6 +94,10 @@ class HebrewNotificationManager private constructor() :
         }
         if (!isHebrewMirroringEnabled()) {
             Bridge.log("$TAG: Hebrew mirroring disabled in settings, skipping")
+            return
+        }
+        if (isDndEnabled()) {
+            Bridge.log("$TAG: DND mode active, skipping display")
             return
         }
 
@@ -295,6 +300,15 @@ class HebrewNotificationManager private constructor() :
     // --- Queue Management ---
 
     private fun addToQueue(entry: NotificationEntry) {
+        // J023: Replace existing notification from the same source (dedup)
+        val dupKey = "${entry.packageName}-${entry.title}"
+        val existingIdx = queue.indexOfFirst {
+            "${it.packageName}-${it.title}" == dupKey
+        }
+        if (existingIdx >= 0) {
+            queue.removeAt(existingIdx)
+            Bridge.log("$TAG: Replaced existing notification for $dupKey")
+        }
         queue.add(0, entry)
         while (queue.size > MAX_QUEUE_SIZE) {
             queue.removeAt(queue.size - 1)
@@ -326,6 +340,10 @@ class HebrewNotificationManager private constructor() :
 
     private fun isHebrewMirroringEnabled(): Boolean {
         return GlassesStore.get("core", "hebrew_mirroring_enabled") as? Boolean ?: true
+    }
+
+    private fun isDndEnabled(): Boolean {
+        return GlassesStore.get("core", "notification_dnd") as? Boolean ?: false
     }
 
     @Suppress("UNCHECKED_CAST")

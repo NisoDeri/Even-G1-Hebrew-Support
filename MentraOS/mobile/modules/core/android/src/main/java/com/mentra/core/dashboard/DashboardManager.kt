@@ -191,11 +191,15 @@ class DashboardManager private constructor() {
                         if (cycleCounter >= (NEWS_CYCLE_SECONDS / intervalSec).toInt()) {
                             cycleCounter = 0
                             dataProvider?.cycleWidgetForward()
+                        } else {
+                            // Cycle news items within the widget
+                            dataProvider?.cycleNewsItem()
                         }
                     } else {
                         cycleCounter = 0
                         dataProvider?.cycleWidgetForward()
                     }
+                    refreshAndDisplay()
                 }
             } catch (e: Exception) {
                 Bridge.log("$TAG: Auto-cycle error: ${e.message}")

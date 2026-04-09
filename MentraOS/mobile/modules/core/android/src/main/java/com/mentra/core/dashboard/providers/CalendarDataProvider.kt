@@ -36,7 +36,25 @@ class CalendarDataProvider(private val context: Context) {
         if (events.isEmpty()) return null
         val event = events[0]
         val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
-        return "${event.title} ${timeFormat.format(Date(event.startTime))}"
+        val timeStr = timeFormat.format(Date(event.startTime))
+        val remainStr = formatTimeRemaining(event.startTime)
+        return if (remainStr != null) {
+            "${event.title} $timeStr ($remainStr)"
+        } else {
+            "${event.title} $timeStr"
+        }
+    }
+
+    private fun formatTimeRemaining(startTime: Long): String? {
+        val now = System.currentTimeMillis()
+        val diffMs = startTime - now
+        if (diffMs <= 0) return null
+        val diffMin = diffMs / 60000
+        return when {
+            diffMin < 60 -> "in ${diffMin}min"
+            diffMin < 1440 -> "in ${diffMin / 60}h"
+            else -> null
+        }
     }
 
     private fun queryEvents(count: Int): List<CalendarEvent> {

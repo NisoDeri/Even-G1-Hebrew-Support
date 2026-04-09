@@ -165,22 +165,37 @@ export default function AccountPage() {
           )}
         </View>
 
-        {/* Control Center */}
-        <SectionHeader title="Control Center" />
+        {/* Display & Control */}
+        <SectionHeader title="Display & Control" />
         <View style={{backgroundColor: "#2C2C2E", borderRadius: 12, overflow: "hidden"}}>
           <SettingsRow
+            icon="layout-bottom"
             label="HeadUp Control"
             value="Dashboard"
             onPress={() => push("/miniapps/settings/dashboard")}
           />
           <SettingsRow
+            icon="hand-finger"
             label="TouchBar Control"
             onPress={() => push("/miniapps/settings/touchbar-control")}
           />
           <SettingsRow
+            icon="volume"
             label="Voice Control"
             onPress={() => push("/miniapps/settings/voice-control")}
           />
+          <SettingsRow
+            icon="arrows-move-vertical"
+            label="Display Position"
+            onPress={() => push("/miniapps/settings/position")}
+          />
+          {Platform.OS === "android" && (
+            <SettingsRow
+              icon="aleph"
+              label="Hebrew on Glasses"
+              onPress={() => push("/miniapps/settings/hebrew-glasses")}
+            />
+          )}
         </View>
 
         {/* App Settings */}
@@ -225,13 +240,6 @@ export default function AccountPage() {
                 label="Developer Settings"
                 onPress={() => push("/miniapps/settings/developer")}
               />
-              {Platform.OS === "android" && (
-                <SettingsRow
-                  icon="file-type-2"
-                  label="Hebrew on Glasses"
-                  onPress={() => push("/miniapps/settings/hebrew-glasses")}
-                />
-              )}
             </View>
           </>
         )}
