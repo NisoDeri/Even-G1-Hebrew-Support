@@ -16,7 +16,7 @@ Test command (from `MentraOS/mobile/android`):
 |---|---|---|---|
 | 1 | Voice actions (`voice`, `text`, `lists`) | done | 29 new; `:core` 55/55 pass |
 | 2 | TOTP (`totp`) | done | 15 new; `:core` 70/70 pass |
-| 3 | Timers + Pomodoro | | |
+| 3 | Timers + Pomodoro (`timers`) | done | 12 new; `:core` 82/82 pass |
 | 4 | Hebrew date, Shabbat, holidays | | |
 | 5 | Morning brief + RSS | | |
 | 6 | Captions text logic | | |
@@ -64,3 +64,23 @@ Open questions:
   is a snapshot, not a countdown, so there are no per-second frames. Should the screen auto-hide
   after ~10 s?
 - Importing from Google Authenticator export QR (`otpauth-migration://`, protobuf) is not done yet.
+
+## 3. Timers and Pomodoro
+
+- `text.Clock` / `ManualClock` (injected time, shared by all modules).
+- `TimerEngine`: several named timers (same name replaces the old one), pause/resume (exact, based on
+  the remaining time), stop by name (tolerates Hebrew prefixes) or the one ending soonest, stop all.
+- Pomodoro (`PomodoroConfig` 25/5/15, long break after 4): phases follow on automatically and are timed
+  from the previous phase's end, so a late poll catches up exactly. Pause/resume.
+- No ticking inside. The integration calls `poll()` at `nextDeadlineMs()` (one alarm) and gets
+  `TimerEvent.Finished` / `PomodoroPhaseStarted`. `version` changes only on state changes, never because time passed.
+- `lines()`: finished first ("ביצים: נגמר!"), then the Pomodoro ("פומודורו 2 עבודה 23:00"), then timers
+  soonest first ("טיימר פסטה 03:12", "|| " suffix when paused). The time always fits; the name is
+  shortened instead.
+- Actions: `start_timer(minutes, name)`, `stop_timer(name, all)`, `pause_timer`, `resume_timer`,
+  `start_pomodoro(work_minutes)`. "stop pomodoro" goes through `stop_timer(name="pomodoro")`.
+
+Open questions:
+- Timer alarms need a foreground service/AlarmManager wake-up to fire with the phone asleep. That
+  belongs to the wiring step.
+- Paused marker is ASCII `||` (the 1-bit renderer may lack a pause glyph).
