@@ -10,15 +10,26 @@ import com.mentra.core.hebrew.HebrewTextRenderer
  * transfers that the glasses acknowledged (C9 on 0x20 and 0x16, both lenses) vs failed.
  * Keeps running through a disconnect so "walk away mid-transfer, come back" can be measured.
  *
- * Frames go through the DisplayArbiter as owner SYSTEM (above navigation and dashboard), and
- * every frame differs (counter), so none are deduplicated. Each frame is one flash write:
- * 200 frames = 200 writes, acceptable once as a gate test.
+ * Frames go through the DisplayArbiter as owner SYSTEM (above navigation and dashboard; claimed
+ * for the whole run), and every frame differs (counter), so none are deduplicated. Each frame is
+ * one flash write: 200 frames = 200 writes, acceptable once as a gate test.
+ *
+ * Worst case on purpose: besides the counter, each frame flips a dash pattern on three rows that
+ * fall in the three 4 KB flash sectors the image occupies, so every frame rewrites all sectors.
+ * The glasses' write time grows with the number of changed sectors (FIRMWARE_FACTS.md section 3).
  */
 object G1StressTest {
 
     private const val TAG = "G1Stress"
+    private const val BMP_HEADER = 62
+    private const val ROW_BYTES = 72 // 576 px / 8
+    private const val ROWS = 136
+    /** One row in each sector: file bytes 0-4095 hold the bottom rows (BMP is bottom-up). */
+    private val SECTOR_ROWS = intArrayOf(8, 50, 120)
 
     @Volatile private var thread: Thread? = null
+    /** Bumped on every start/stop so an old run's cleanup can't end a newer run. */
+    @Volatile private var generation = 0
     @Volatile var running = false; private set
     @Volatile private var total = 0
     @Volatile private var sent = 0
@@ -31,40 +42,62 @@ object G1StressTest {
     @Volatile private var startedAt = 0L
     @Volatile private var lastError = ""
 
+    @Synchronized
     fun start(count: Int, intervalMs: Long) {
         stop()
+        val gen = ++generation
         total = count.coerceIn(1, 1000)
         sent = 0; ok = 0; failed = 0; timeouts = 0; maxMs = 0; sumMs = 0; lastError = ""
         recoveriesAtStart = G1Debug.bmpRecoveries
         startedAt = System.currentTimeMillis()
         running = true
         val interval = intervalMs.coerceAtLeast(300)
-        thread = Thread({ run(interval) }, "G1StressTest").also { it.start() }
+        DisplayArbiter.claim(Owner.SYSTEM)
+        thread = Thread({ run(interval, gen) }, "G1StressTest").also { it.start() }
         Bridge.log("$TAG: started $total frames every ${interval}ms")
     }
 
+    @Synchronized
     fun stop() {
+        val wasRunning = running
+        generation++
         running = false
         thread?.interrupt()
         thread = null
+        // The stopped run skips its own cleanup (generation changed), so release here.
+        if (wasRunning) DisplayArbiter.release(Owner.SYSTEM)
     }
 
-    private fun run(intervalMs: Long) {
+    /** XOR a dash pattern into one row of each sector; the phase flips every frame. */
+    private fun touchAllSectors(bmp: ByteArray, frame: Int) {
+        val pattern = if (frame % 2 == 0) 0xF0 else 0x0F
+        for (row in SECTOR_ROWS) {
+            val offset = BMP_HEADER + (ROWS - 1 - row) * ROW_BYTES
+            if (offset + ROW_BYTES > bmp.size) continue
+            for (b in 0 until ROW_BYTES) {
+                bmp[offset + b] = (bmp[offset + b].toInt() xor pattern).toByte()
+            }
+        }
+    }
+
+    private fun run(intervalMs: Long, gen: Int) {
         val renderer = HebrewTextRenderer()
+        fun current() = running && gen == generation
         try {
             for (i in 1..total) {
-                if (!running) break
+                if (!current()) break
                 val tickStart = System.currentTimeMillis()
                 val before = G1Debug.bmpOk + G1Debug.bmpFailed
                 val okBefore = G1Debug.bmpOk
                 val bmp = renderer.renderPlainText("BMP stress test  $i / $total\nבדיקת עומס  $i", 28f)
                 if (bmp == null) { failed++; continue }
+                touchAllSectors(bmp, i)
                 DisplayArbiter.submitBitmap(Owner.SYSTEM, bmp, "main")
                 sent++
 
                 // Wait for this transfer's result (G1Transport counts every attempt).
                 val deadline = tickStart + 15_000
-                while (running && G1Debug.bmpOk + G1Debug.bmpFailed == before && System.currentTimeMillis() < deadline) {
+                while (current() && G1Debug.bmpOk + G1Debug.bmpFailed == before && System.currentTimeMillis() < deadline) {
                     Thread.sleep(20)
                 }
                 val elapsed = System.currentTimeMillis() - tickStart
@@ -88,8 +121,11 @@ object G1StressTest {
             }
         } catch (_: InterruptedException) {
         } finally {
-            running = false
-            DisplayArbiter.release(Owner.SYSTEM)
+            // A newer run may have started meanwhile: only the current run cleans up.
+            if (gen == generation) {
+                running = false
+                DisplayArbiter.release(Owner.SYSTEM)
+            }
             Bridge.log("$TAG: done ${status()}")
         }
     }

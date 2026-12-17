@@ -76,8 +76,20 @@ object DisplayArbiter {
     @Volatile var headUp = false
         private set
 
+    /**
+     * Safety net (phase 2 gate): if no head event arrives for this long after a head-up, treat the
+     * head as down. A missed F5 03 (or glasses left on a desk at a head-up angle) otherwise keeps
+     * the dashboard owning the screen and rewriting flash on every refresh. Wear detection is
+     * switched off at connect, so there is no "not worn" event to fall back on.
+     */
+    @Volatile internal var headUpTimeoutMs = 20_000L
+    private val headEventSeq = java.util.concurrent.atomic.AtomicLong()
+
     private val sender = Executors.newSingleThreadExecutor { r -> Thread(r, "DisplaySender") }
     private val control = Executors.newSingleThreadExecutor { r -> Thread(r, "DisplayControl") }
+    private val headTimer = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "DisplayHeadTimer").apply { isDaemon = true }
+    }
 
     // Debug counters
     @Volatile private var framesSent = 0L
@@ -213,6 +225,8 @@ object DisplayArbiter {
             lastSendAt.clear()
         }
         headUp = false
+        headEventSeq.incrementAndGet() // cancels any pending head-up timeout
+        headUpTimeoutMs = 20_000L
         framesSent = 0; framesDropped = 0; framesDeduped = 0; framesCoalesced = 0
     }
 
@@ -308,6 +322,13 @@ object DisplayArbiter {
     @JvmStatic
     fun onHeadUp() {
         headUp = true
+        val seq = headEventSeq.incrementAndGet()
+        headTimer.schedule({
+            if (headUp && headEventSeq.get() == seq) {
+                note("no head event for ${headUpTimeoutMs / 1000}s after head-up: treating as head down")
+                onHeadDown()
+            }
+        }, headUpTimeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         invalidateShown() // the firmware may have switched to its own screen
         control.execute {
             val (top, client) = synchronized(lock) { topLocked().let { it to it?.let { o -> claims[o] } } }
@@ -327,6 +348,7 @@ object DisplayArbiter {
     @JvmStatic
     fun onHeadDown() {
         headUp = false
+        headEventSeq.incrementAndGet()
         control.execute {
             val (top, client) = synchronized(lock) { topLocked().let { it to it?.let { o -> claims[o] } } }
             when {

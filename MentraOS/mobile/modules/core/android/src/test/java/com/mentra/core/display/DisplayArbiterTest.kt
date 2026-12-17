@@ -157,6 +157,32 @@ class DisplayArbiterTest {
     }
 
     @Test
+    fun headUpWithoutFollowUpEventTimesOutToHeadDown() {
+        DisplayArbiter.headUpTimeoutMs = 150
+        DisplayArbiter.setDashboardClient(object : DisplayArbiter.Client {
+            override fun onGranted() {
+                DisplayArbiter.submitBitmap(Owner.DASHBOARD, bmp(7))
+            }
+        })
+        DisplayArbiter.onHeadUp()
+        DisplayArbiter.awaitIdleForTest()
+        assertEquals(Owner.DASHBOARD, DisplayArbiter.currentOwner())
+
+        // A newer head-up restarts the timer: still up 100 ms after it.
+        Thread.sleep(100)
+        DisplayArbiter.onHeadUp()
+        Thread.sleep(100)
+        assertTrue(DisplayArbiter.headUp)
+
+        // No further head event: treated as head down, dashboard released, screen cleared.
+        Thread.sleep(200)
+        DisplayArbiter.awaitIdleForTest()
+        assertFalse(DisplayArbiter.headUp)
+        assertEquals(null, DisplayArbiter.currentOwner())
+        assertEquals("clear", sent.last())
+    }
+
+    @Test
     fun doubleTapDismissesOwnerThatDoesNotHandleIt() {
         DisplayArbiter.submitBitmap(Owner.QUICKNOTE, bmp(5))
         DisplayArbiter.awaitIdleForTest()
