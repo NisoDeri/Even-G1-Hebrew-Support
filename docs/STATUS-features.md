@@ -15,7 +15,7 @@ Test command (from `MentraOS/mobile/android`):
 | # | Task | Status | Tests |
 |---|---|---|---|
 | 1 | Voice actions (`voice`, `text`, `lists`) | done | 29 new; `:core` 55/55 pass |
-| 2 | TOTP | | |
+| 2 | TOTP (`totp`) | done | 15 new; `:core` 70/70 pass |
 | 3 | Timers + Pomodoro | | |
 | 4 | Hebrew date, Shabbat, holidays | | |
 | 5 | Morning brief + RSS | | |
@@ -44,3 +44,23 @@ Open questions:
   account names and aliases, with Hebrew transliterations and an optional prefix letter.
 - reply_to_last strips the Hebrew "that" prefix ("שאני" → "אני") using a keep-list of words that really
   start with ש. Real dictation samples would improve it.
+
+## 2. TOTP (2FA codes)
+
+- `Totp` (HOTP RFC 4226 + TOTP RFC 6238; SHA1/256/512; 6–8 digits; any period), `Base32`.
+- `OtpAuthUri.parse/build` for `otpauth://totp/...` (QR content). It rejects hotp, bad base32,
+  unknown algorithms, digits other than 6–8 and a bad period.
+- `SecretStore` interface + `InMemorySecretStore`. `totp/device/KeystoreSecretStore` (device only, no
+  tests) uses an AES-256-GCM key in the Android Keystore and keeps the ciphertext in private SharedPreferences.
+- `TotpService`: accounts (metadata JSON export without secrets), `code()` with an injected clock,
+  `find()` with fuzzy spoken names (`AccountMatcher`: Hebrew transliterations of ~45 services,
+  prefix letters, Levenshtein for typos, user aliases), `lines()` = name / "287 082" / "עוד N שניות".
+- Actions: `show_code(account)`, `list_accounts`.
+- Tests: all RFC 6238 Appendix B vectors (3 algorithms × 6 times), RFC 4226 vectors, URI cases,
+  matching, voice end to end.
+
+Open questions:
+- Redraw policy: draw once on request and again only when the code rolls over. The "N seconds" line
+  is a snapshot, not a countdown, so there are no per-second frames. Should the screen auto-hide
+  after ~10 s?
+- Importing from Google Authenticator export QR (`otpauth-migration://`, protobuf) is not done yet.
