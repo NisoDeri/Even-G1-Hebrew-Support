@@ -2292,15 +2292,18 @@ public class G1 extends SGCManager {
     }
 
     // Heartbeat methods
+    /**
+     * Heartbeat: 25 06 00 <seq> 04 <seq>. Bytes 1-2 are the packet length as u16 LITTLE-endian
+     * (the firmware checks it); the old code sent 25 06 <seq> 00 ..., whose length only matched
+     * when seq was 0. Source: EvenDemoApp lib/services/proto.dart sendHeartBeat(); firmware
+     * ble_process_put_req.c case 0x25 (see docs/research/G1_PROTOCOL_NOTES.md).
+     */
+    static byte[] buildHeartbeat(int seq) {
+        return new byte[] { 0x25, 0x06, 0x00, (byte) (seq & 0xFF), 0x04, (byte) (seq & 0xFF) };
+    }
+
     private byte[] constructHeartbeat() {
-        ByteBuffer buffer = ByteBuffer.allocate(6);
-        buffer.put((byte) 0x25);
-        buffer.put((byte) 6);
-        buffer.put((byte) (currentSeq & 0xFF));
-        buffer.put((byte) 0x00);
-        buffer.put((byte) 0x04);
-        buffer.put((byte) (currentSeq++ & 0xFF));
-        return buffer.array();
+        return buildHeartbeat(currentSeq++);
     }
 
     private byte[] constructBatteryLevelQuery() {
