@@ -84,67 +84,80 @@ MentraOS/mobile/
 
 ## Critical Architecture Details
 
-### G1 Display Protocol
-- **BMP send**: Command sequence `0x15` (start) → `0x20` (data chunks, 194 bytes each with CRC32-XZ) → `0x16` (end)
-- **BMP exit**: `0x18` — clears BMP overlay
-- **Text send**: `0x4E` — sends text to native firmware text layer (no Hebrew support)
-- **Position**: `0x26` — sets height/depth of native text layer ONLY (does NOT affect BMPs)
-- **Display size**: 576x136 pixels, 1-bit monochrome (black on white). File format: BMP with headers.
+**Read first:** `docs/STATUS.md`, `docs/PRODUCTION_PLAN.md`, `docs/REVIEW_2026-12.md` and
+`.claude/skills/g1-display/SKILL.md` (repo root). Protocol facts proven on our glasses go in
+`docs/FIRMWARE_FACTS.md`; byte-level notes with sources are in `docs/research/G1_PROTOCOL_NOTES.md`.
 
-### Two Display Layers
-The G1 has TWO independent display layers:
-1. **Native text layer** — controlled by `0x4E` text commands, positioned by `0x26`. This is what the stock Even firmware uses.
-2. **BMP overlay** — controlled by `0x15/0x20/0x16` BMP commands. Sits ON TOP of the text layer. Position is fixed (always at 0,0 of display).
+### Display model (corrected 2026-12)
+- The firmware shows **one screen at a time** (screen id via `0x39`): idle `00`, dashboard `06`,
+  bitmap `07`, teleprompter `09`, navigation `0A`, Even AI text `10`, … There are no independent
+  "text" and "BMP" layers. `0x18` leaves the current screen.
+- **BMP:** `0x15` chunks (194 bytes, chunk 0 carries address `00 1C 00 00`) → `20 0D 0E` (expect
+  `20 C9`) → `16 <crc32>` (byte 5 `C9`). Every BMP is a write to the glasses' flash.
+- **Text `0x4E`** opens the Even AI text screen; it has no Hebrew glyphs. Never send blank text to
+  clear (it causes the "Even AI is listening" flash): clear with `0x18` only.
+- **Height/depth `0x26 … 02`** applies to native firmware screens. Our BMPs get height via padding
+  and (experimentally) depth via per-eye horizontal disparity, never by scaling.
+- Most newer commands carry a u16 **little-endian** length in bytes 1–2 that the firmware checks.
 
-Our app uses the BMP overlay for everything (dashboard, notifications, navigation). We simulate height/depth by adjusting content position WITHIN the 576x136 bitmap.
+### Code paths (must use)
+- `display/DisplayArbiter.kt`: the only way to show anything. Owners by priority
+  (NOTIFICATION > SYSTEM > NAVIGATION > AI/TELEPROMPTER/CAPTIONS/TRANSLATE/QUICKNOTE > CLOUD >
+  DASHBOARD); frames coalesce, captions are throttled, identical BMPs are skipped; taps and head
+  gestures are routed to the owner. Features call `claim/submit/release`, never `displayBitmapImage()`.
+- `sgcs/g1/G1Transport.kt`: the only BLE writer. One writer thread per lens, every write waits for
+  its callback, replies are correlated per side + command, BMP success = `C9` from both lenses,
+  reset + one retry on failure.
+- `sgcs/g1/G1Debug.kt` + phone screen Developer Settings → **G1 Debug**: raw TX/RX ring, F5 events,
+  BMP stats, flash writes per hour, raw command sender, BMP stress test (phase 1 gate).
 
 ### BLE Connection
-- G1 glasses have TWO BLE connections: Left lens and Right lens
-- Both must receive identical BMP data for both eyes to show the same thing
-- Nordic UART Service (NUS) for data transfer
-- `sendDataSequentially()` in G1.java handles chunked writes with flow control
+- Two connections (left and right lens), Nordic UART. Right lens is master. Display content is not
+  relayed between lenses: send to both.
 
 ### Settings Sync
-- JS `useSetting(SETTINGS.xxx.key)` ↔ native `GlassesStore.get("core", "xxx")`
-- Changes in JS propagate to native via `CoreModule` methods
-- Changes in native propagate to JS via `save_setting` events
-- `GlassesStore.kt` has observers that react to setting changes (e.g., height/depth changes trigger dashboard re-render)
+- JS `useSetting(SETTINGS.xxx.key)` ↔ native `GlassesStore.get("core", "xxx")` for keys listed in
+  `CORE_SETTINGS_KEYS` (`src/stores/settings.ts`), pushed by `MantleManager` via `CoreModule.update`.
+- `GlassesStore.kt` observers react to changes (brightness, height/depth, navigation toggles).
 
-### Dashboard System
-- `DashboardManager` orchestrates: periodic refresh (30s), auto-cycle widgets (15s/30s), head gestures
-- `DashboardDataProvider` aggregates data from all providers into `DashboardData`
-- `DashboardRenderer` draws the 576x136 bitmap using Android Canvas
-- Layout: Left column (time, date, weather icon+temp, battery, calendar, now playing) | Right column (cycling widget)
-- Weather icons are drawn as Canvas shapes (circles, arcs, lines) — NOT emoji/unicode (1-bit BMP can't render them)
-- Head-up → show dashboard, Head-down → dismiss (clearBmpDisplay), Double-tap → dismiss, Right tap → next widget, Left tap → prev widget (or next news item in News)
+### Dashboard
+- `DashboardManager` is the lowest-priority display owner: shown on head-up when nobody else owns the
+  screen, released on head-down or double tap. It never draws with the head down.
+- Network data (weather, stocks, news, health) is fetched on its own thread into caches;
+  rendering only reads caches.
 
-### Notifications
-- `HebrewNotificationManager` receives Android notifications via `NotificationListener`
-- Renders them as BMP with app name, title, body using `HebrewTextRenderer`
-- Auto-dismisses after 10 seconds, then restores dashboard
-- Shows regardless of head position (up or down)
+### Notifications and navigation
+- `HebrewNotificationManager`: owner NOTIFICATION; auto-dismiss returns the screen to the previous
+  owner (or clears). Tap = next/prev page, double tap = dismiss.
+- Google Maps / Waze notifications go to `NavigationManager` through a dedicated path in
+  `NotificationListener` (they used to be blocked by the "google" system-package filter).
+  The card is driven by the notification (no GPS needed); GPS trail is optional.
 
 ## Build & Deploy Commands
 
+Repo lives at `C:\g1\repo` (outside OneDrive: sync load + Windows path-length limits). Tools in
+`C:\g1\tools` (JDK 17, Android SDK, scrcpy); `JAVA_HOME`, `ANDROID_HOME`, `ADB` and `PATH` are set
+for the user. Git Bash:
+
 ```bash
-# Build native APK
-cd MentraOS/mobile/android && .\gradlew.bat assembleDebug
-
-# Install to phone (Samsung Galaxy device)
-adb -s R5GL24C51BK install -r android/app/build/outputs/apk/debug/app-debug.apk
-
-# Port forwarding for Metro
-adb -s R5GL24C51BK reverse tcp:8081 tcp:8081
-
-# Start Metro bundler
-cd MentraOS/mobile && npx expo start --port 8081 --clear
-
-# Restart app on phone
-adb -s R5GL24C51BK shell am force-stop com.mentra.mentra
-adb -s R5GL24C51BK shell monkey -p com.mentra.mentra -c android.intent.category.LAUNCHER 1
+# Debug build (arm64 only), log in C:/g1/tools/build.log
+/c/g1/tools/scripts/build-debug.sh
+# JVM unit tests (transport, arbiter, parser, BMP tools)
+cd MentraOS/mobile/android && ./gradlew :core:testDebugUnitTest
+# TypeScript
+cd MentraOS/mobile && bun run compile
+# Install + Metro
+adb install -r MentraOS/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+adb reverse tcp:8081 tcp:8081
+cd MentraOS/mobile && bun expo start --port 8081
+# Logs
+adb logcat -s ReactNativeJS:I G1RAW:V
+adb shell am force-stop com.mentra.mentra
 ```
 
-**IMPORTANT**: This is a Windows machine using PowerShell. Use `;` not `&&` to chain commands.
+Regenerating `android/` (`bun expo prebuild --platform android`) needs `MentraOS/mobile/.env`
+(copy of `.env.example`) and a `google-services.json` (a local placeholder is fine). Both are
+gitignored.
 
 ## Coding Conventions
 
@@ -152,6 +165,8 @@ adb -s R5GL24C51BK shell monkey -p com.mentra.mentra -c android.intent.category.
 - TypeScript for all JS/React Native code.
 - No emoji in text rendered to 1-bit BMP — use Canvas shapes or plain ASCII.
 - Default height=5, default depth=5 everywhere (consistency matters).
+- All glasses output through `DisplayArbiter`; all BLE writes through `G1Transport`.
+- Before relying on any protocol detail marked VERIFY, prove it with logs and record it in `docs/FIRMWARE_FACTS.md`.
 - All BMP content is 576x136 pixels. Never change this.
 - Log with `Bridge.log("TAG: message")` in Kotlin/Java.
 - Settings keys follow `dashboard_xxx` pattern for dashboard, `hebrew_xxx` for notifications.
@@ -171,11 +186,11 @@ EXPO_PUBLIC_WEATHER_LON=35.1063
 
 ## Known Issues / Gotchas
 
-1. **"release to finish recording"** — G1 firmware shows this text on the native layer when certain touchbar gestures trigger AI recording (0xF5 0x17). We can't prevent it but we use `clearBmpDisplay()` (0x18 only) instead of `clearDisplay()` (which sends text too) to minimize bleed-through.
+1. **"release to finish recording"**: a left long press (`F5 17`) starts the firmware's Even AI flow. Disable the long-press action (`26 06 00 <seq> 07 00`, VERIFY) if the app does not use Even AI, or follow the official handshake. `clearDisplay()` now sends `0x18` only.
 2. **Metro port conflicts** — Kill existing process on 8081 before starting Metro.
 3. **PowerShell `&&`** — Not valid in PS. Use `;` for sequential commands.
 4. **GlassesStore type casting** — Always use `(as? Number)?.toInt()` not `as? Int` for numeric settings (JS sends Double).
-5. **1-bit BMP rendering** — Anti-aliasing creates gray pixels that dither unpredictably. Use `Paint.ANTI_ALIAS_FLAG` anyway (better than jagged), but be aware small text < 14px may look rough.
+5. **1-bit BMP rendering**: draw with anti-aliasing OFF (`HebrewTextRenderer.crispTextPaint`), pure black on white, medium/bold weight, `FIRSTSTRONG_RTL` for Hebrew. Anti-aliased grey edges break thin Hebrew strokes at the 128 threshold.
 
 ## Dead Buttons & Non-Functional UI (MUST FIX)
 

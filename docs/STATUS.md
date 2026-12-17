@@ -1,205 +1,120 @@
-# Status: 2026-12-17
+# Status: 2026-12-17 (evening)
 
-Work done on a fresh Windows PC, following the code review
-("Even G1 Hebrew Support — code review & roadmap", the PDF outside the repo).
-The review's phases 0–2 (instrumentation, BLE transport, display arbiter) are written, plus
-navigation step 1, Hebrew rendering quality and some UI fixes.
+Scope and priorities: `docs/PRODUCTION_PLAN.md` (its "Decisions that override" section wins).
+Personal app, one phone (Galaxy S26 Ultra), `master` is the main branch.
 
-> **Nothing here has been compiled or run yet.** The first Gradle build was still in its
-> configuration and dependency-download stage when this was committed. Treat this commit as
-> unverified code. See "What was tested".
+## Where we are
 
----
+- **M0 = review phases 0–2: code done and built, not yet tested on the glasses.**
+  - Phase 0 (instrumentation): `G1Debug` + G1 Debug screen.
+  - Phase 1 (`G1Transport`): serialized writer per lens, write callbacks awaited, reply
+    correlation, `C9` checks, reset + retry.
+  - Phase 2 (`DisplayArbiter`): one display owner, coalescing, caption throttle, dedupe, input
+    routing.
+  - Commit `09ab299` has the details; they are also listed below.
+- **Build is green** on this PC:
+  - `assembleDebug` succeeds (arm64 APK).
+  - `:core:testDebugUnitTest`: **26/26 pass**.
+  - `bun run compile` (TypeScript): **0 errors in source files**. One config-level error remains,
+    and it predates this work: `tsconfig.json` lists `"types": ["react-native"]`, which RN 0.83 no
+    longer provides as a type library.
+- **Next:** install on the phone and run the device checks in `docs/FIRMWARE_FACTS.md` (needs you,
+  see "What I need from you").
 
-## 1. What changed
+## Changed since commit 09ab299
 
-### Phase 0: instrumentation
-- `sgcs/g1/G1Debug.kt` (new):
-  - per-side TX/RX hex ring buffer, plus logcat output (tag `G1RAW`) behind the `g1_raw_log` setting;
-  - BMP ok/failed/recovery counters, write retry/failure counters and flash writes per hour;
-  - the last `0xF5` events and the last `0x39` reply per lens.
-- New debug screen `src/app/miniapps/settings/g1-debug.tsx`, linked from Developer Settings → "G1 Debug":
-  - shows the display owner and frame counters, BMP stats, navigation status, F5 events and the packet log;
-  - sends raw hex to L, R or both and shows the replies; presets: `18`, `2C 01`, `39 04 00 00`, `6E 74`;
-  - toggles: raw log, navigation samples, depth-disparity experiment.
-- Navigation sample recorder (setting `nav_sample_log`): every Maps/Waze notification (all extras +
-  the large icon as PNG) goes to `Android/data/com.mentra.mentra/files/nav_samples/`.
-  Pull with `adb pull /sdcard/Android/data/com.mentra.mentra/files/nav_samples`.
-- New native functions: `getG1Debug`, `clearG1Debug`, `sendG1RawCommand`, `getNavigationStatus`,
-  `getTeleprompterStatus`, `deleteQuickNote`, `previewDashboard`. New events: `navigation_update`,
-  `teleprompter_status`. TypeScript types added in `modules/core/src`.
+- **Heartbeat framing fixed:** it is now `25 06 00 <seq> 04 <seq>`. The old `25 06 <seq> 00 …` only
+  had a valid length when seq = 0. Covered by `G1PacketTest`.
+- **Phase 1 gate tool:** `G1StressTest`, plus a card on the G1 Debug screen ("Start 200 @ 1/s",
+  "Quick 10", "Stop").
+  - It sends numbered full-screen frames through the arbiter (owner SYSTEM) and waits for each
+    transfer's acked result.
+  - It shows OK / failed / timeouts / recoveries and avg / max ms.
+  - It keeps running through a disconnect, so the out-of-range test can be measured.
+  - New native functions: `startG1StressTest`, `stopG1StressTest`. Status is included in `getG1Debug`.
+- **G1 Debug `0x39` preset fixed:** now `39 04 00 00`. A bare `39` fails the firmware's length
+  check and gets status `FF`.
+- **Docs:**
+  - `docs/REVIEW_2026-12.md` and `docs/PRODUCTION_PLAN.md` added (from the planning chat).
+  - `docs/research/G1_PROTOCOL_NOTES.md` rewritten in our own words with source links and no
+    copied code.
+  - `docs/FIRMWARE_FACTS.md` template for the device checks.
+  - `.claude/skills/g1-display/SKILL.md` (project skill).
+  - `HANDOFF_PROMPT.md` replaced by a pointer to `docs/`; it no longer holds the device serial,
+    old local paths or the wrong display model.
+  - `MentraOS/mobile/CLAUDE.md` corrected: one screen at a time instead of "two layers",
+    arbiter/transport rules, crisp rendering, Windows build commands.
 
-### Phase 1: BLE transport (review bugs 1–3)
-`sgcs/g1/G1Transport.kt` (new) replaces the old send queue, worker thread and BMP thread pool in `G1.java`:
-- **One writer thread per lens.** Every write, including no-response BMP chunks, waits for
-  `onCharacteristicWrite`. A refused (busy) write is retried with backoff instead of being dropped.
-  Uses the API 33 `writeCharacteristic(char, value, type)` where available.
-- **Reply correlator**, keyed by side + command byte. `request()` / `requestBoth()` return the
-  glasses' actual reply.
-- **BMP send:** chunks → `20 0D 0E` (must reply `20 C9`) → `16 <crc>` (byte 5 must be `C9`), on
-  both lenses. It counts as success only when both lenses acked.
-- **Recovery:** after any failure it sends `20 0D 0E` + `16 00 00 00 00`, waits 100 ms and retries
-  once. The same reset runs before the first BMP after each connect.
-- `G1.java`: notifications are copied in the GATT callback. Before, `getValue()` was read later on
-  the main thread and could already hold the next packet. The callback's side is used instead of
-  `device.getName()`, which can be null. `displayBitmapImage()` now returns `boolean`, refuses to
-  block the main thread, and has a per-eye variant. About 770 lines of dead BMP code were removed.
-- `clearDisplay()` sends only `0x18`. The old blank `0x4E` text opened the Even AI screen (bug 6).
-  `showHomeScreen()` sends `0x18` instead of blank text.
+## Developer environment (this PC, not in the repo)
 
-### Phase 2: DisplayArbiter (review bugs 4, 5, 9, 11)
-`display/DisplayArbiter.kt` (new) is the only path to the display.
-- **Owners by priority:** NOTIFICATION > SYSTEM > NAVIGATION > AI = TELEPROMPTER = CAPTIONS =
-  TRANSLATE = QUICKNOTE > CLOUD > DASHBOARD. Frames from a non-owner are dropped. When the owner
-  releases, the next claimant redraws; with nobody left, the screen is cleared with `0x18` only.
-- **One sender thread:**
-  - pending frames coalesce (latest wins);
-  - captions are throttled to one frame per 2 s, translate to 1.5 s, cloud to 1 s;
-  - an identical bitmap is not re-sent, saving a flash write (any touch or head event resets this,
-    because the firmware may have changed screens).
-- **Input routing:** taps and head gestures go to the owner only. Head-up with no owner shows the
-  dashboard; head-down releases it.
-- **Callers converted:** dashboard, notifications, navigation, teleprompter, AI, captions,
-  QuickNote, translate, the Hebrew pipeline, and CoreManager (cloud views, welcome card,
-  `displayText` / `clearDisplay`). GlassesStore brightness feedback also goes through it.
-- **Dashboard** (`DashboardManager`, `DashboardDataProvider`):
-  - draws only while it owns the screen with the head up;
-  - network data (weather, stocks, news, health) is fetched on its own thread into caches, so
-    head-up renders immediately;
-  - the 30 s refresh and the auto-cycle never draw with the head down;
-  - the Notes widget now shows QuickNotes instead of always "No notes yet".
-- **Experimental depth by eye disparity** (`g1_depth_disparity`, off by default). Each eye gets
-  the frame shifted ±(depth−5)×2 px. Unverified (review bug 12).
+- **Repo:** `C:\g1\repo`, outside OneDrive. A shortcut in the Desktop `g1` folder opens it.
+- **Tools** in `C:\g1\tools`: JDK 17, Android SDK 36 (+ NDK 27.0/27.1, CMake), scrcpy 5.1,
+  `scripts/build-debug.sh`.
+- **User environment variables:** `JAVA_HOME`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, and `ADB`
+  (points scrcpy at the SDK's adb). `PATH` gained `platform-tools`, `jdk17\bin` and `scrcpy`.
+- **Claude Code, installed at user scope:**
+  - Plugin `expo@claude-plugins-official`.
+  - MCP servers `mobile-mcp` (`cmd /c npx -y @mobilenext/mobile-mcp@latest`), `screen-buffer`
+    (`uvx screen-buffer-mcp`) and `playwright` (`cmd /c npx -y @playwright/mcp@latest --isolated`).
+  - Skills `taste`, `extract-taste`, `evenhub-app-ui`, `evenhub-pixel-icons` (MIT; reviewed
+    before install: no network or exfiltration code).
+  - MCP servers and the plugin load only after Claude Code restarts.
+- **Local-only, gitignored files needed to build:**
+  - `MentraOS/mobile/.env` (copy of `.env.example`);
+  - a placeholder `MentraOS/mobile/google-services.json`, so Firebase analytics won't report;
+  - `MentraOS/mobile/android/local.properties`.
 
-### Navigation (review section 5, step 1 + a bug the review missed)
-- **Root cause of "the map doesn't work":** `NotificationListener.isSystemPackageToBlock()` blocks
-  every package containing "google", so Google Maps' turn-by-turn notifications never reached
-  NavigationManager. They were also dropped when mirroring was off or the text was empty.
-  Navigation apps now have their own path: no filters, and not forwarded as phone notifications or
-  Hebrew popups.
-- **Second bug:** NavigationRenderer and MapRenderer drew white on black. Every other renderer draws
-  black on white and the G1 path inverts bits, so on the glasses navigation would have been a fully
-  lit block with dark text. Both are fixed.
-- **New parser:** finds distance, instruction and ETA in any field (title, text, sub-text, big text)
-  instead of assuming a layout. Hebrew and English keywords are matched on word boundaries,
-  including Hebrew prefix letters. Units: m, km, mi, ft, מ', מטר, ק"מ.
-- **New renderer:** the maneuver icon is the navigation app's own large icon (alpha/luminance
-  thresholded), with drawn arrows as a fallback. Then a big distance, a 2-line Hebrew/RTL
-  instruction, ETA and clock. Head-up overview adds a GPS trail map when enabled.
-- **NavigationManager:**
-  - works without GPS;
-  - redraws only when instruction, distance bucket or view changes (no 3 s timer);
-  - GPS is optional (`navigation_gps_trail`), uses the main Looper and is really stopped with
-    `removeUpdates`;
-  - releases the display when Maps/Waze removes its notification, 15 s after arrival, or after
-    3 min without updates;
-  - auto-activates on G1 connect (setting `navigation_enabled`, now default true).
-- **Navigation screen rewritten:** Start opens Google Maps or Waze with the destination and travel
-  mode. It shows live status, the glasses mirror and settings toggles.
-
-### Hebrew rendering quality (review section 7, partial)
-- No anti-aliasing or subpixel text, pure black ink, medium weight (`sans-serif-medium`) in
-  HebrewTextRenderer, DashboardRenderer and the navigation/map renderers.
-- `FIRSTSTRONG_RTL` paragraph direction for Hebrew text; Hebrew-aware one-line headers.
-- The depth "scaling" (bilinear shrink) is removed everywhere (bug 12).
-- DKGRAY replaced with black.
-- Not done: bundled font, safe-area box, shared `HebrewCanvas`, golden-image tests.
-
-### Other fixes
-- QuickNotes persist across restarts (SharedPreferences); `deleteQuickNote` is exposed. No emoji in
-  1-bit output.
-- Phone mirror: a native clear now empties the mirror. It previously kept the stale BMP.
-- `NotificationListener` reads the title with `getCharSequence` (spannable titles were lost).
-- Build on Windows: `plugins/android.ts` no longer injects the Node path into
-  `org.gradle.jvmargs`. A path with a space ("C:\Program Files\nodejs") broke Gradle with
-  "Could not find or load main class Files.nodejs".
-
-### Tests added (JVM, `modules/core/android/src/test`)
-- `G1TransportTest`: chunk layout (51 chunks, address in chunk 0, index wrap at 256), CRC
-  parameters checked against an independent CRC-32/XZ, hex helpers.
-- `BmpToolsTest`: per-eye horizontal shift.
-- `NavigationParserTest`: English/Hebrew layouts, word boundaries (ישר vs ישראל, exit vs exiting),
-  units and distance buckets.
-- `DisplayArbiterTest`: priority drop, preempt + redraw on release, clear when the last owner
-  leaves, coalescing, dedupe, head-up/down routing, double-tap dismiss, caption throttle.
-- JUnit 4 added to `modules/core/android/build.gradle`.
-
-### Docs
-- Byte-level protocol notes (firmware decompilation, kristopherrbyrd-hue captures, EvenDemoApp wiki)
-  for phases 3–4: native dashboard `0x06`, native navigation `0x0A`, head-up action `0x08`, `0x39`
-  screen ids. They are **kept outside the repo** at `C:\g1\research\G1_PROTOCOL_NOTES.md` until
-  question 4 below is answered.
-
----
-
-## 2. What was tested
+## What was tested
 
 | Check | Result |
 |---|---|
-| Clone, toolchain install (JDK 17, Android SDK 36, NDK 27.1, CMake, Bun) | OK |
-| `bun install` (1370 packages, core module built) | OK |
-| `expo prebuild --platform android` | OK (generated `android/`, Gradle 9.0.0) |
-| First `gradlew assembleDebug` | **Failed before compiling**: jvmargs Node path with a space. Fixed in `plugins/android.ts` and `android/gradle.properties` |
-| Second `gradlew assembleDebug` (arm64 only) | **Still running at commit time** (configuration / dependency download; it also auto-installed NDK 27.0). No Kotlin/Java has been compiled yet. |
-| JVM unit tests | **Written, not run yet** (they need the Gradle build) |
-| TypeScript (`bun run compile`) | **Not run yet** |
-| On glasses / phone | **Not possible**: no phone attached to this PC (`adb devices` empty) |
+| Debug build (arm64) | OK (`app-debug.apk`, 190 MB) |
+| JVM unit tests: transport chunk/CRC, heartbeat, BMP shift, nav parser, arbiter (9 scenarios) | 26/26 pass |
+| TypeScript | 0 source errors; 1 pre-existing tsconfig types error |
+| On phone / glasses | **Not yet**: no phone connected |
 
-Expect some compile errors in the first real build: about 4,000 lines were changed without a
-compiler.
+## Known issues / risks
 
----
+- Nothing has run on the phone or glasses yet. Expect runtime issues the JVM tests can't see:
+  BLE timing, permissions, Expo module wiring.
+- Single taps probably never arrive as `F5 01`: the research found that on 1.6.6 a dashboard tap
+  shows up as `22 08 00 00 02 …`. Dashboard widget cycling and notification paging by tap depend on
+  the device check.
+- The head-up action (`0x08`) is not set yet, so the firmware dashboard may still flash before ours
+  on head-up (gate step 5).
+- The long-press "release to finish recording" issue (B001) is not addressed yet.
+- The debug APK loads its JS from Metro over USB. Tests away from the PC (30 min mixed use, a drive)
+  need a standalone build with the JS bundled; I'll build one when we get there.
+- The navigation parser still needs real Hebrew and English Google Maps samples (debug toggle
+  "Record navigation samples").
 
-## 3. Known broken / risks
+## What I need from you
 
-- **Unverified build** (see above). Fixing compile errors is the first task next session.
-- **Pre-existing heartbeat bug, not fixed:** `G1.constructHeartbeat()` sends
-  `25 06 <seq> 00 04 <seq>`. The firmware reads bytes 1–2 as a u16 LE length, so it should be
-  `25 06 00 <seq> 04 <seq>`, as in the official app and the research notes. As written, the length
-  only matches when seq = 0.
-- **Single taps:** the research found no firmware version that sends `F5 01`. On 1.6.6 a dashboard
-  single tap arrives as `22 08 00 00 02 <mode> <pane> <index>`, which the app doesn't handle.
-  Dashboard widget cycling and notification paging by tap probably still don't work. The debug
-  screen's F5 log will confirm on your firmware.
-- Head-up action (`0x08`) is still not set explicitly (review bug 6, second half). The firmware may
-  still flash its own dashboard on head-up before ours arrives. Research says `08 06 00 <seq> 03 02`
-  = do nothing; this needs a device test that head-up events still arrive.
-- Long-press "release to finish recording" (bug 7 / todo B001) is not addressed.
-- The Navigation parser is built from documented formats, not your real drives. Record samples
-  (debug toggle) on one Hebrew and one English drive and refine it.
-- AI voice input is still a placeholder (no ASR on the glasses' LC3 audio).
-- `HANDOFF_PROMPT.md` and `MentraOS/mobile/CLAUDE.md` still describe the wrong display model
-  (review "Corrections" section). Not updated yet.
-- Local-only files needed to build (not committed, gitignored):
-  - `MentraOS/mobile/.env` (copied from `.env.example`);
-  - a placeholder `MentraOS/mobile/google-services.json`, so Firebase analytics won't report;
-  - `android/local.properties`.
+1. **Phone:**
+   - Turn on Developer options: Settings → About phone → Software information → tap Build number
+     7 times.
+   - Turn on USB debugging.
+   - Connect the phone to this PC by USB and accept "Allow USB debugging" (tick "Always").
+2. **Glasses:** charge them. Force-stop the official Even app: only one app can connect to the
+   glasses at a time.
+3. **Claude Code:** restart it from `C:\g1\repo`, so the MCP servers, the Expo plugin and the
+   project skill load. Run `/mcp` and check that `mobile-mcp`, `screen-buffer` and `playwright`
+   show as connected.
 
----
+## Plan (who does what)
 
-## 4. Open questions for you
+1. Claude: install the APK, start Metro, check the app with mobile-mcp. You grant permissions
+   (notifications, nearby devices, location, microphone, calendar, battery "unrestricted").
+2. You: pair the glasses in the app. Claude watches logcat.
+3. You + Claude: firmware checks 1–2 in `docs/FIRMWARE_FACTS.md`. You do the gestures; Claude reads
+   the bytes.
+4. You: phase 1 gate (stress test + walk out of range). Claude records the result.
+5. You: phase 2 gate (30 min mixed use, standalone build).
+6. Claude + you: head-up `0x08` test, then set it if `F5 02`/`03` still arrive.
+7. Then M1 height/depth (`DisplayGeometry` + calibration screen), M2 notifications, M3 dashboard
+   (native-dashboard spike first), M4 captions, …, as in the production plan.
 
-1. **Dashboard model:** keep the full-screen BMP dashboard (current, now arbitrated), or move to
-   the firmware's native dashboard? With the native one, time and weather come from `0x06` and the
-   Hebrew widget goes into the 376×136 map pane. That removes most dashboard flash writes and the
-   head-up race. This is the decision left open in the review.
-2. **Head-up action:** OK to set `0x08` to "do nothing" if a device test shows head-up events still
-   arrive?
-3. The review PDF is not in the repo. Should I add it (or a Markdown export) as `docs/REVIEW_2026-12.md`?
-4. The protocol notes (`C:\g1\research\G1_PROTOCOL_NOTES.md`) quote short snippets from the
-   firmware decompilation and other repos with no stated license. Should they go into this public
-   repo as `docs/research/`, or stay local?
-5. You asked to push to `main`. This repo only has `master`, so I pushed there.
+## Open questions
 
----
-
-## 5. How to build on this PC
-
-- Tools live in `C:\g1\tools` (no admin rights needed): `jdk17`, `android-sdk`, and
-  `scripts\build-debug.sh` (Git Bash: sets JAVA_HOME / ANDROID_HOME, builds arm64 debug, log in
-  `C:\g1\tools\build.log`).
-- The repo is at `C:\g1\repo`, deliberately outside OneDrive (sync load and Windows path-length
-  limits).
-- JS: `cd MentraOS/mobile; bun install; bun expo start` (Metro on 8081), then
-  `adb reverse tcp:8081 tcp:8081`.
-- Unit tests: `cd MentraOS/mobile/android; ./gradlew :core:testDebugUnitTest`.
+- None blocking. The dashboard model will be decided by the native-dashboard spike after the
+  phase 2 gate (planning chat's answer 1).

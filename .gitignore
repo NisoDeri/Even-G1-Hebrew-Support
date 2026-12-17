@@ -53,3 +53,7 @@ yarn-error.log*
 
 # TypeScript
 *.tsbuildinfo
+
+# Local machine notes / Claude Code local settings
+LOCAL.md
+.claude/settings.local.json
