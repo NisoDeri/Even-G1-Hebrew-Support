@@ -1,14 +1,38 @@
 import CoreModule from "core"
-import {useState, useEffect} from "react"
-import {View, ScrollView, Platform, TouchableOpacity, Dimensions, TextInput, Linking, ActivityIndicator} from "react-native"
+import {useState, useEffect, useCallback} from "react"
+import {View, ScrollView, Platform, TouchableOpacity, TextInput, Linking} from "react-native"
 import Toast from "react-native-toast-message"
 
 import {Screen, Text, Header, Icon, Switch} from "@/components/ignite"
+import GlassesDisplayMirror from "@/components/mirror/GlassesDisplayMirror"
 import {useNavigationHistory} from "@/contexts/NavigationHistoryContext"
-import {useAppTheme} from "@/contexts/ThemeContext"
 import {SETTINGS, useSetting} from "@/stores/settings"
 
-const {width: SCREEN_WIDTH} = Dimensions.get("window")
+type NavStatus = {
+  active: boolean
+  navigating: boolean
+  direction: string
+  instruction: string
+  distance: string
+  eta: string
+  hasIcon: boolean
+  gpsTrail: boolean
+  hasPosition: boolean
+}
+
+const EMPTY_STATUS: NavStatus = {
+  active: false,
+  navigating: false,
+  direction: "",
+  instruction: "",
+  distance: "",
+  eta: "",
+  hasIcon: false,
+  gpsTrail: false,
+  hasPosition: false,
+}
+
+type TravelMode = "walking" | "cycling" | "driving"
 
 function SectionHeader({title}: {title: string}) {
   return (
@@ -18,90 +42,95 @@ function SectionHeader({title}: {title: string}) {
   )
 }
 
+function Row({title, subtitle, value, onChange, last}: {
+  title: string
+  subtitle: string
+  value: boolean
+  onChange: (v: boolean) => void
+  last?: boolean
+}) {
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        justifyContent: "space-between",
+        alignItems: "center",
+        paddingVertical: 14,
+        paddingHorizontal: 16,
+        borderBottomWidth: last ? 0 : 0.5,
+        borderBottomColor: "#333",
+      }}>
+      <View style={{flex: 1, marginRight: 12}}>
+        <Text style={{color: "#E8E8E8", fontSize: 15}}>{title}</Text>
+        <Text style={{color: "#666", fontSize: 12, marginTop: 2}}>{subtitle}</Text>
+      </View>
+      <Switch value={value} onValueChange={onChange} />
+    </View>
+  )
+}
+
+/**
+ * Navigation on the G1.
+ *
+ * Routes come from Google Maps or Waze: their turn-by-turn notification is mirrored to the
+ * glasses (maneuver arrow, distance, Hebrew instruction, ETA). This screen starts the route in
+ * the navigation app, shows live status, and holds the navigation settings.
+ */
 export default function NavigationConfigScreen() {
-  const {theme} = useAppTheme()
   const {goBack} = useNavigationHistory()
 
-  const [navEnabled, setNavEnabled] = useSetting(SETTINGS.navigation_enabled.key)
-  const [isActive, setIsActive] = useState(false)
-  const [travelMode, setTravelMode] = useState<"walking" | "cycling" | "driving">("walking")
-  const [origin, setOrigin] = useState("Current Location")
+  const [navEnabled, setNavEnabled] = useSetting<boolean>(SETTINGS.navigation_enabled.key)
+  const [gpsTrail, setGpsTrail] = useSetting<boolean>(SETTINGS.navigation_gps_trail.key)
+  const [sampleLog, setSampleLog] = useSetting<boolean>(SETTINGS.nav_sample_log.key)
+  const [travelMode, setTravelMode] = useState<TravelMode>("driving")
   const [destination, setDestination] = useState("")
-  const [isStarting, setIsStarting] = useState(false)
-  const [mapPreview, setMapPreview] = useState<string | null>(null)
+  const [status, setStatus] = useState<NavStatus>(EMPTY_STATUS)
 
-  useEffect(() => {
-    checkActiveState()
+  const refreshStatus = useCallback(async () => {
+    try {
+      setStatus({...EMPTY_STATUS, ...(await CoreModule.getNavigationStatus())})
+    } catch {}
   }, [])
 
-  const checkActiveState = async () => {
+  useEffect(() => {
+    refreshStatus()
+    const sub = CoreModule.addListener("navigation_update", (event: any) => {
+      setStatus({...EMPTY_STATUS, ...event})
+    })
+    return () => sub.remove()
+  }, [refreshStatus])
+
+  const ensureActive = async () => {
+    if (!navEnabled) setNavEnabled(true)
     try {
-      const active = await CoreModule.isNavigationActive()
-      setIsActive(active)
+      await CoreModule.activateNavigation()
     } catch {}
   }
 
   const toggleNav = async (value: boolean) => {
+    setNavEnabled(value)
     try {
       if (value) await CoreModule.activateNavigation()
       else await CoreModule.deactivateNavigation()
-      setIsActive(value)
-      setNavEnabled(value)
-      Toast.show({type: value ? "success" : "info", text1: value ? "Navigation activated" : "Navigation deactivated"})
     } catch {
       Toast.show({type: "error", text1: "Failed to toggle navigation"})
     }
+    refreshStatus()
   }
 
-  const handleStart = async () => {
-    if (!destination.trim()) {
-      Toast.show({type: "error", text1: "Please enter a destination"})
-      return
-    }
-    setIsStarting(true)
-    try {
-      await CoreModule.activateNavigation()
-      setIsActive(true)
-      setNavEnabled(true)
-      Toast.show({type: "success", text1: "Navigation started", text2: `Navigating to ${destination}`})
-    } catch {
-      Toast.show({type: "error", text1: "Failed to start navigation"})
-    } finally {
-      setIsStarting(false)
-    }
+  const startGoogleMaps = async () => {
+    await ensureActive()
+    const dest = encodeURIComponent(destination.trim())
+    const modeMap: Record<TravelMode, string> = {walking: "w", cycling: "b", driving: "d"}
+    const url = dest ? `google.navigation:q=${dest}&mode=${modeMap[travelMode]}` : "geo:0,0"
+    Linking.openURL(url).catch(() => Toast.show({type: "error", text1: "Google Maps is not installed"}))
   }
 
-  const handleStop = async () => {
-    try {
-      await CoreModule.deactivateNavigation()
-      setIsActive(false)
-      setNavEnabled(false)
-      setMapPreview(null)
-      Toast.show({type: "info", text1: "Navigation stopped"})
-    } catch {
-      Toast.show({type: "error", text1: "Failed to stop navigation"})
-    }
-  }
-
-  const openGoogleMaps = () => {
-    const dest = encodeURIComponent(destination || "")
-    const modeMap = {walking: "w", cycling: "b", driving: "d"}
-    const url = dest
-      ? `google.navigation:q=${dest}&mode=${modeMap[travelMode]}`
-      : "geo:0,0"
-    Linking.openURL(url).catch(() => {
-      Toast.show({type: "error", text1: "Google Maps not installed"})
-    })
-  }
-
-  const openWaze = () => {
-    const dest = encodeURIComponent(destination || "")
-    const url = dest
-      ? `waze://?q=${dest}&navigate=yes`
-      : "waze://"
-    Linking.openURL(url).catch(() => {
-      Toast.show({type: "error", text1: "Waze not installed"})
-    })
+  const startWaze = async () => {
+    await ensureActive()
+    const dest = encodeURIComponent(destination.trim())
+    const url = dest ? `https://waze.com/ul?q=${dest}&navigate=yes` : "https://waze.com/ul"
+    Linking.openURL(url).catch(() => Toast.show({type: "error", text1: "Waze is not installed"}))
   }
 
   if (Platform.OS === "ios") {
@@ -117,94 +146,62 @@ export default function NavigationConfigScreen() {
     )
   }
 
+  const statusLine = !status.active
+    ? "Navigation on glasses is off"
+    : status.navigating
+      ? [status.distance, status.instruction].filter(Boolean).join("  ·  ")
+      : "Waiting for a route in Google Maps or Waze"
+
   return (
     <Screen preset="fixed" className="px-0">
       <Header title="Navigate" leftIcon="chevron-left" onLeftPress={goBack} />
 
-      <ScrollView style={{flex: 1}} contentContainerStyle={{paddingHorizontal: 16, paddingBottom: 40}} keyboardShouldPersistTaps="handled">
-        {/* Search / Destination Input */}
-        <View style={{marginTop: 12}}>
-          <View style={{
-            backgroundColor: "#2C2C2E",
-            borderRadius: 12,
-            overflow: "hidden",
-          }}>
-            <View style={{
-              flexDirection: "row", alignItems: "center", gap: 10,
-              paddingHorizontal: 14, paddingVertical: 10,
-              borderBottomWidth: 0.5, borderBottomColor: "#333",
-            }}>
-              <View style={{
-                width: 8, height: 8, borderRadius: 4,
-                borderWidth: 2, borderColor: "#FEF991",
-              }} />
-              <TextInput
-                value={origin}
-                onChangeText={setOrigin}
-                placeholder="Your location"
-                placeholderTextColor="#888"
-                style={{color: "#E8E8E8", fontSize: 14, flex: 1, padding: 0}}
-              />
-            </View>
-            <View style={{
-              flexDirection: "row", alignItems: "center", gap: 10,
-              paddingHorizontal: 14, paddingVertical: 10,
-            }}>
-              <View style={{
-                width: 8, height: 8, borderRadius: 4,
-                backgroundColor: "#FF4444",
-              }} />
-              <TextInput
-                value={destination}
-                onChangeText={setDestination}
-                placeholder="Enter destination address"
-                placeholderTextColor="#888"
-                style={{color: "#E8E8E8", fontSize: 14, flex: 1, padding: 0}}
-                returnKeyType="go"
-                onSubmitEditing={handleStart}
-              />
-            </View>
+      <ScrollView
+        style={{flex: 1}}
+        contentContainerStyle={{paddingHorizontal: 16, paddingBottom: 40}}
+        keyboardShouldPersistTaps="handled">
+        {/* Live status + what the glasses show */}
+        <View style={{backgroundColor: "#2C2C2E", borderRadius: 12, padding: 14, marginTop: 12}}>
+          <View style={{flexDirection: "row", alignItems: "center", gap: 8}}>
+            <View
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: 4,
+                backgroundColor: status.navigating ? "#4ADE80" : status.active ? "#FEF991" : "#555",
+              }}
+            />
+            <Text style={{color: "#E8E8E8", fontSize: 14, flex: 1}} numberOfLines={2}>
+              {statusLine}
+            </Text>
+          </View>
+          {status.navigating && !!status.eta && (
+            <Text style={{color: "#888", fontSize: 12, marginTop: 6}} numberOfLines={1}>
+              {status.eta}
+            </Text>
+          )}
+          <View style={{marginTop: 12, borderRadius: 8, overflow: "hidden"}}>
+            <GlassesDisplayMirror />
           </View>
         </View>
 
-        {/* Map Preview */}
-        <View style={{
-          backgroundColor: "#1A1A1A",
-          borderRadius: 12,
-          marginTop: 12,
-          height: 280,
-          justifyContent: "center",
-          alignItems: "center",
-          overflow: "hidden",
-        }}>
-          {mapPreview ? (
-            <View style={{width: "100%", height: "100%", justifyContent: "center", alignItems: "center"}}>
-              {/* Display map preview BMP from native */}
-              <View style={{width: 288, height: 68, backgroundColor: "#111", borderRadius: 4, justifyContent: "center", alignItems: "center"}}>
-                <Text style={{color: "#4ADE80", fontSize: 10}}>Map Preview</Text>
-              </View>
-            </View>
-          ) : (
-            <View style={{
-              width: "100%", height: "100%",
-              justifyContent: "center", alignItems: "center",
-            }}>
-              <View style={{
-                width: 60, height: 60, borderRadius: 30,
-                borderWidth: 3, borderColor: "#3B82F680",
-                backgroundColor: "#3B82F620",
-                justifyContent: "center", alignItems: "center",
-              }}>
-                <View style={{width: 12, height: 12, borderRadius: 6, backgroundColor: "#3B82F6"}} />
-              </View>
-              <Text style={{color: "#555", fontSize: 11, marginTop: 12}}>
-                {isActive ? "Navigation active on glasses" : "Enter a destination to start"}
-              </Text>
-            </View>
-          )}
+        {/* Destination */}
+        <SectionHeader title="Start a route" />
+        <View style={{backgroundColor: "#2C2C2E", borderRadius: 12, overflow: "hidden"}}>
+          <View style={{flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 12}}>
+            <View style={{width: 8, height: 8, borderRadius: 4, backgroundColor: "#FF4444"}} />
+            <TextInput
+              value={destination}
+              onChangeText={setDestination}
+              placeholder="Destination (address or place)"
+              placeholderTextColor="#888"
+              style={{color: "#E8E8E8", fontSize: 14, flex: 1, padding: 0, textAlign: "auto"}}
+              returnKeyType="go"
+              onSubmitEditing={startGoogleMaps}
+            />
+          </View>
         </View>
 
-        {/* Travel Mode */}
         <View style={{flexDirection: "row", gap: 8, marginTop: 12}}>
           {(["walking", "cycling", "driving"] as const).map((mode) => {
             const icons = {walking: "walk", cycling: "bike", driving: "car"} as const
@@ -225,123 +222,89 @@ export default function NavigationConfigScreen() {
                   gap: 8,
                 }}>
                 <Icon name={icons[mode]} size={18} color={selected ? "#FEF991" : "#888"} />
-                <Text style={{
-                  color: selected ? "#FEF991" : "#E8E8E8",
-                  fontSize: 14, fontWeight: "600",
-                }}>{labels[mode]}</Text>
+                <Text style={{color: selected ? "#FEF991" : "#E8E8E8", fontSize: 14, fontWeight: "600"}}>
+                  {labels[mode]}
+                </Text>
               </TouchableOpacity>
             )
           })}
         </View>
 
-        {/* Start / Stop Button */}
-        {isActive ? (
+        <View style={{flexDirection: "row", gap: 8, marginTop: 12}}>
           <TouchableOpacity
-            onPress={handleStop}
+            onPress={startGoogleMaps}
             style={{
-              backgroundColor: "#442222",
+              flex: 1,
+              backgroundColor: "#007AFF",
               borderRadius: 12,
               padding: 16,
               alignItems: "center",
-              marginTop: 12,
               flexDirection: "row",
               justifyContent: "center",
               gap: 8,
             }}>
-            <Icon name="x" size={18} color="#FF6666" />
-            <Text style={{color: "#FF6666", fontSize: 16, fontWeight: "500"}}>Stop Navigation</Text>
+            <Icon name="map-pin" size={18} color="#FFF" />
+            <Text style={{color: "#FFF", fontSize: 15, fontWeight: "500"}}>Google Maps</Text>
           </TouchableOpacity>
-        ) : (
           <TouchableOpacity
-            onPress={handleStart}
-            disabled={isStarting || !destination.trim()}
+            onPress={startWaze}
             style={{
-              backgroundColor: destination.trim() ? "#007AFF" : "#2C2C2E",
+              flex: 1,
+              backgroundColor: "#2C2C2E",
               borderRadius: 12,
               padding: 16,
               alignItems: "center",
-              marginTop: 12,
               flexDirection: "row",
               justifyContent: "center",
               gap: 8,
-              opacity: isStarting ? 0.6 : 1,
             }}>
-            {isStarting ? (
-              <ActivityIndicator size="small" color="#FFF" />
-            ) : (
-              <Icon name="arrow-right" size={18} color={destination.trim() ? "#FFF" : "#888"} />
-            )}
-            <Text style={{color: destination.trim() ? "#FFF" : "#888", fontSize: 16, fontWeight: "500"}}>Start</Text>
+            <Icon name="map-pin" size={18} color="#3B82F6" />
+            <Text style={{color: "#E8E8E8", fontSize: 15, fontWeight: "500"}}>Waze</Text>
+          </TouchableOpacity>
+        </View>
+        {status.active && (
+          <TouchableOpacity onPress={() => toggleNav(false)} style={{alignItems: "center", padding: 12}}>
+            <Text style={{color: "#FF6666", fontSize: 14}}>Stop showing navigation on glasses</Text>
           </TouchableOpacity>
         )}
 
-        {/* Navigation Toggle */}
+        {/* Settings */}
         <SectionHeader title="Settings" />
         <View style={{backgroundColor: "#2C2C2E", borderRadius: 12, overflow: "hidden"}}>
-          <View style={{
-            flexDirection: "row", justifyContent: "space-between", alignItems: "center",
-            paddingVertical: 14, paddingHorizontal: 16,
-            borderBottomWidth: 0.5, borderBottomColor: "#333",
-          }}>
-            <View style={{flex: 1, marginRight: 12}}>
-              <Text style={{color: "#E8E8E8", fontSize: 15}}>Navigation on Glasses</Text>
-              <Text style={{color: "#666", fontSize: 12, marginTop: 2}}>
-                Display turn-by-turn and map on G1
-              </Text>
-            </View>
-            <Switch value={isActive} onValueChange={toggleNav} />
-          </View>
+          <Row
+            title="Navigation on glasses"
+            subtitle="Mirror Google Maps / Waze turn-by-turn to the G1"
+            value={!!navEnabled}
+            onChange={toggleNav}
+          />
+          <Row
+            title="GPS trail map on head-up"
+            subtitle="Adds a small map of your recent track. Uses GPS (battery)."
+            value={!!gpsTrail}
+            onChange={(v) => setGpsTrail(v)}
+          />
+          <Row
+            title="Record navigation samples"
+            subtitle="Debug: saves raw Maps/Waze notifications + icons to the phone"
+            value={!!sampleLog}
+            onChange={(v) => setSampleLog(v)}
+            last
+          />
         </View>
 
-        {/* Open in External Apps */}
-        <SectionHeader title="Open in App" />
-        <View style={{backgroundColor: "#2C2C2E", borderRadius: 12, overflow: "hidden"}}>
-          <TouchableOpacity
-            onPress={openGoogleMaps}
-            style={{
-              flexDirection: "row", alignItems: "center", justifyContent: "space-between",
-              paddingVertical: 14, paddingHorizontal: 16,
-              borderBottomWidth: 0.5, borderBottomColor: "#333",
-            }}>
-            <View style={{flexDirection: "row", alignItems: "center", gap: 12}}>
-              <Icon name="map-pin" size={20} color="#4ADE80" />
-              <Text style={{color: "#E8E8E8", fontSize: 15}}>Google Maps</Text>
-            </View>
-            <Icon name="chevron-right" size={16} color="#555" />
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={openWaze}
-            style={{
-              flexDirection: "row", alignItems: "center", justifyContent: "space-between",
-              paddingVertical: 14, paddingHorizontal: 16,
-            }}>
-            <View style={{flexDirection: "row", alignItems: "center", gap: 12}}>
-              <Icon name="map-pin" size={20} color="#3B82F6" />
-              <Text style={{color: "#E8E8E8", fontSize: 15}}>Waze</Text>
-            </View>
-            <Icon name="chevron-right" size={16} color="#555" />
-          </TouchableOpacity>
-        </View>
-
-        {/* Display Info */}
-        <SectionHeader title="Display Modes" />
+        {/* How it works */}
+        <SectionHeader title="On the glasses" />
         <View style={{backgroundColor: "#2C2C2E", borderRadius: 12, padding: 16}}>
-          <Text style={{color: "#E8E8E8", fontSize: 14, fontWeight: "600", marginBottom: 8}}>Turn-by-turn</Text>
+          <Text style={{color: "#E8E8E8", fontSize: 14, fontWeight: "600", marginBottom: 6}}>Turn card</Text>
           <Text style={{color: "#888", fontSize: 12, lineHeight: 18}}>
-            Direction arrow, street name, distance, ETA on left.{"\n"}
-            Map sketch with route on right.
+            Maneuver arrow, distance to the turn, the instruction in Hebrew or English, and ETA. The card updates
+            when the instruction or the distance step changes, so the glasses are not rewritten every second.
           </Text>
           <View style={{height: 1, backgroundColor: "#333", marginVertical: 12}} />
-          <Text style={{color: "#E8E8E8", fontSize: 14, fontWeight: "600", marginBottom: 8}}>Map overview</Text>
+          <Text style={{color: "#E8E8E8", fontSize: 14, fontWeight: "600", marginBottom: 6}}>Gestures</Text>
           <Text style={{color: "#888", fontSize: 12, lineHeight: 18}}>
-            Look up to see a wider map view with full route visible.
-          </Text>
-        </View>
-
-        {/* Hebrew Support Note */}
-        <View style={{padding: 8, marginTop: 12}}>
-          <Text style={{fontSize: 12, color: "#666", lineHeight: 18}}>
-            Hebrew street names are fully supported through the bitmap rendering pipeline.
+            Look up: overview (with the trail map if enabled). Tap: toggle overview. Double tap: hide until the next
+            instruction. Notifications still pop up over navigation.
           </Text>
         </View>
       </ScrollView>

@@ -526,8 +526,38 @@ export const SETTINGS: Record<string, Setting> = {
   // Navigation
   navigation_enabled: {
     key: "navigation_enabled",
+    // On by default: it only listens for Google Maps / Waze notifications (no GPS).
+    defaultValue: () => true,
+    writable: true,
+    persist: true,
+  },
+  navigation_gps_trail: {
+    key: "navigation_gps_trail",
     defaultValue: () => false,
     writable: true,
+    saveOnServer: false,
+    persist: true,
+  },
+  // G1 debug (review phase 0)
+  g1_raw_log: {
+    key: "g1_raw_log",
+    defaultValue: () => false,
+    writable: true,
+    saveOnServer: false,
+    persist: true,
+  },
+  nav_sample_log: {
+    key: "nav_sample_log",
+    defaultValue: () => false,
+    writable: true,
+    saveOnServer: false,
+    persist: true,
+  },
+  g1_depth_disparity: {
+    key: "g1_depth_disparity",
+    defaultValue: () => false,
+    writable: true,
+    saveOnServer: false,
     persist: true,
   },
   // AI Assistant
@@ -663,6 +693,11 @@ const CORE_SETTINGS_KEYS: string[] = [
   SETTINGS.dashboard_refresh_seconds.key,
   // Navigation:
   SETTINGS.navigation_enabled.key,
+  SETTINGS.navigation_gps_trail.key,
+  // G1 debug:
+  SETTINGS.g1_raw_log.key,
+  SETTINGS.nav_sample_log.key,
+  SETTINGS.g1_depth_disparity.key,
   // AI Assistant:
   SETTINGS.ai_enabled.key,
   SETTINGS.ai_provider.key,

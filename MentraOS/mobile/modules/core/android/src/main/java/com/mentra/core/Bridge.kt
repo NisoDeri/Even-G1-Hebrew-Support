@@ -643,6 +643,21 @@ public class Bridge private constructor() {
             }
         }
 
+        /** Tell the phone mirror the glasses display was cleared (0x18). */
+        @JvmStatic
+        fun emitClearToMirror() {
+            try {
+                val event = org.json.JSONObject()
+                event.put("view", "main")
+                val layout = org.json.JSONObject()
+                layout.put("layoutType", "clear_view")
+                event.put("layout", layout)
+                sendEvent("display_event", event.toString())
+            } catch (e: Exception) {
+                Log.e(TAG, "Error emitting clear to mirror: ${e.message}")
+            }
+        }
+
         // Arbitrary WS Comms (don't use these, make a dedicated function for your use case):
 
         /** Send WebSocket text message */

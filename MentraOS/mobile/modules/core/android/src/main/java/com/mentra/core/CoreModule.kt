@@ -19,6 +19,8 @@ class CoreModule : Module() {
             "core_status",
             "log",
             "hebrew_notification_displayed",
+            "teleprompter_status",
+            "navigation_update",
             // Individual event handlers
             "glasses_not_ready",
             "button_press",
@@ -639,6 +641,49 @@ class CoreModule : Module() {
 
         AsyncFunction("containsHebrew") { text: String ->
             HebrewTextRenderer.containsHebrew(text)
+        }
+
+        // MARK: - G1 debug / status (review phase 0)
+
+        AsyncFunction("getG1Debug") {
+            val out = HashMap<String, Any>()
+            out.putAll(com.mentra.core.sgcs.g1.G1Debug.snapshot())
+            out["arbiter"] = com.mentra.core.display.DisplayArbiter.snapshot()
+            out["navigation"] = com.mentra.core.navigation.NavigationManager.getInstance().status()
+            out["teleprompter"] = com.mentra.core.features.TeleprompterManager.getInstance().status()
+            out["connected"] = (coreManager?.sgc is com.mentra.core.sgcs.G1) &&
+                (GlassesStore.get("glasses", "connected") as? Boolean ?: false)
+            out
+        }
+
+        AsyncFunction("clearG1Debug") {
+            com.mentra.core.sgcs.g1.G1Debug.clear()
+        }
+
+        /** Send raw hex to the G1 ("L", "R" or "both") and return the replies as hex. */
+        AsyncFunction("sendG1RawCommand") { hex: String, side: String ->
+            val g1 = coreManager?.sgc as? com.mentra.core.sgcs.G1
+                ?: return@AsyncFunction "not connected to G1"
+            val bytes = com.mentra.core.sgcs.g1.G1Debug.parseHex(hex)
+                ?: return@AsyncFunction "invalid hex"
+            g1.sendRawRequest(bytes, side, 1500L)
+        }
+
+        AsyncFunction("getNavigationStatus") {
+            com.mentra.core.navigation.NavigationManager.getInstance().status()
+        }
+
+        AsyncFunction("getTeleprompterStatus") {
+            com.mentra.core.features.TeleprompterManager.getInstance().status()
+        }
+
+        AsyncFunction("deleteQuickNote") { id: String ->
+            com.mentra.core.features.QuickNoteManager.getInstance().deleteNote(id)
+        }
+
+        /** Show a dashboard preview for a few seconds (settings screens). */
+        AsyncFunction("previewDashboard") {
+            com.mentra.core.dashboard.DashboardManager.getInstance().preview()
         }
 
     }

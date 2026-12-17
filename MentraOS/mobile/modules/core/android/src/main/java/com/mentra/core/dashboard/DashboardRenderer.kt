@@ -81,40 +81,14 @@ class DashboardRenderer {
 
     fun render(data: DashboardData): ByteArray? {
         return try {
-            val pad = getTopPad()
-            val scale = getDepthScale()
-            var bitmap = renderToBitmap(data)
-
-            if (scale < 0.99f) {
-                bitmap = applyDepthScale(bitmap, scale)
-            }
-
-            val bytes = BitmapJavaUtils.convertBitmapTo1BitBmpBytes(bitmap, false)
-            Bridge.log(
-                "DashboardRenderer.render: pad=$pad scale=${"%.2f".format(scale)} crc=${CRC32().apply { update(bytes) }.value}"
-            )
-            bytes
+            // No depth "scaling": shrinking with a bilinear filter only blurred 1-bit text
+            // (review bug 12). Depth is the firmware's 0x26 setting / optional disparity mode.
+            val bitmap = renderToBitmap(data)
+            BitmapJavaUtils.convertBitmapTo1BitBmpBytes(bitmap, false)
         } catch (e: Exception) {
             Bridge.log("DashboardRenderer: Error: ${e.message}")
             null
         }
-    }
-
-    private fun applyDepthScale(source: Bitmap, scale: Float): Bitmap {
-        val output = Bitmap.createBitmap(DISPLAY_WIDTH, DISPLAY_HEIGHT, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(output)
-        canvas.drawColor(Color.WHITE)
-
-        val scaledW = (DISPLAY_WIDTH * scale).toInt()
-        val scaledH = (DISPLAY_HEIGHT * scale).toInt()
-        val offsetX = (DISPLAY_WIDTH - scaledW) / 2
-        val offsetY = ((DISPLAY_HEIGHT - scaledH) * 0.35f).toInt()
-
-        val srcRect = Rect(0, 0, source.width, source.height)
-        val dstRect = Rect(offsetX, offsetY, offsetX + scaledW, offsetY + scaledH)
-        canvas.drawBitmap(source, srcRect, dstRect, Paint(Paint.FILTER_BITMAP_FLAG))
-
-        return output
     }
 
     private fun renderToBitmap(data: DashboardData): Bitmap {
@@ -242,7 +216,7 @@ class DashboardRenderer {
         val arrowY = y + WIDGET_BODY_SIZE - 4f
         val arrowSize = 5f
 
-        val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val arrowPaint = Paint().apply {
             color = Color.BLACK
             style = if (isUp) Paint.Style.FILL else Paint.Style.STROKE
             strokeWidth = 1.5f
@@ -266,7 +240,7 @@ class DashboardRenderer {
      * Works perfectly in 1-bit monochrome.
      */
     private fun drawWeatherIcon(canvas: Canvas, x: Float, y: Float, size: Float, weatherCode: Int) {
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+        val p = Paint().apply { color = Color.BLACK }
         val cx = x + size / 2
         val cy = y + size / 2
 
@@ -359,8 +333,11 @@ class DashboardRenderer {
         paint.style = saved
     }
 
+    // Crisp 1-bit output: no anti-aliasing / subpixel text (review section 7).
     private fun createPaint(size: Float, face: Typeface): Paint {
-        return Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        return Paint().apply {
+            isAntiAlias = false
+            isSubpixelText = false
             color = Color.BLACK
             textSize = size
             typeface = face
@@ -368,7 +345,9 @@ class DashboardRenderer {
     }
 
     private fun createTextPaint(size: Float, face: Typeface): TextPaint {
-        return TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        return TextPaint().apply {
+            isAntiAlias = false
+            isSubpixelText = false
             color = Color.BLACK
             textSize = size
             typeface = face
@@ -377,12 +356,15 @@ class DashboardRenderer {
 
     private fun buildStaticLayout(text: String, paint: TextPaint, width: Int, maxLines: Int = 5): StaticLayout {
         val ellipsized = TextUtils.ellipsize(text, paint, (width * maxLines).toFloat(), TextUtils.TruncateAt.END)
+        val rtl = com.mentra.core.hebrew.HebrewTextRenderer.containsHebrew(text)
         return StaticLayout.Builder
             .obtain(ellipsized, 0, ellipsized.length, paint, width)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setTextDirection(if (rtl) android.text.TextDirectionHeuristics.FIRSTSTRONG_RTL else android.text.TextDirectionHeuristics.FIRSTSTRONG_LTR)
             .setLineSpacing(0f, 1.0f)
             .setIncludePad(false)
             .setMaxLines(maxLines)
+            .setEllipsize(TextUtils.TruncateAt.END)
             .build()
     }
 }

@@ -313,6 +313,9 @@ class MantleManager {
             const parsed = typeof event.body === "string" ? JSON.parse(event.body) : event.body
             if (parsed?.layout?.layoutType === "bitmap_view") {
               useDisplayStore.getState().setNativeBmpEvent(JSON.stringify(parsed))
+            } else if (parsed?.layout?.layoutType === "clear_view") {
+              // Native DisplayArbiter cleared the glasses (0x18)
+              useDisplayStore.getState().clearMirror()
             } else if (parsed?.layout) {
               useDisplayStore.getState().setDisplayEvent(JSON.stringify(parsed))
             }

@@ -3,6 +3,8 @@ package com.mentra.core.ai
 import com.mentra.core.Bridge
 import com.mentra.core.CoreManager
 import com.mentra.core.GlassesStore
+import com.mentra.core.display.DisplayArbiter
+import com.mentra.core.display.DisplayArbiter.Owner
 import com.mentra.core.hebrew.HebrewDisplayPipeline
 import com.mentra.core.hebrew.HebrewTextRenderer
 import com.mentra.core.sgcs.G1
@@ -22,11 +24,13 @@ import java.util.concurrent.Executors
  *
  * Responses are rendered as Hebrew-capable BMP via HebrewDisplayPipeline.
  */
-class AIChatManager private constructor() {
+class AIChatManager private constructor() : DisplayArbiter.Client {
 
     companion object {
         private const val TAG = "AIChatMgr"
         private const val MAX_HISTORY = 20
+        /** Release the screen this long after the last AI interaction. */
+        private const val IDLE_RELEASE_MS = 60_000L
 
         @Volatile
         private var instance: AIChatManager? = null
@@ -65,7 +69,34 @@ class AIChatManager private constructor() {
         isActive = false
         isRecording = false
         audioBuffer.clear()
+        DisplayArbiter.release(Owner.AI)
         Bridge.log("$TAG: AI assistant deactivated")
+    }
+
+    // --- DisplayArbiter client: taps page the answer, double tap closes it ---
+
+    override fun onGranted() {
+        val pages = currentResponsePages
+        if (pages.isNotEmpty()) sendBmpToGlasses(pages[currentResponsePage.coerceIn(0, pages.size - 1)])
+    }
+
+    override fun onInput(input: DisplayArbiter.Input): Boolean {
+        when (input) {
+            DisplayArbiter.Input.TAP_RIGHT -> onNextPage()
+            DisplayArbiter.Input.TAP_LEFT -> onPreviousPage()
+            DisplayArbiter.Input.DOUBLE_TAP -> {
+                HebrewDisplayPipeline.cancelRelease(Owner.AI)
+                DisplayArbiter.release(Owner.AI)
+            }
+            DisplayArbiter.Input.HEAD_UP, DisplayArbiter.Input.HEAD_DOWN -> Unit
+        }
+        return true
+    }
+
+    private fun showStatus(text: String, size: Float = 20f) {
+        DisplayArbiter.claim(Owner.AI, this)
+        HebrewDisplayPipeline.displayText(text, size, Owner.AI)
+        HebrewDisplayPipeline.scheduleRelease(Owner.AI, IDLE_RELEASE_MS)
     }
 
     fun refreshApiKeys() {
@@ -87,7 +118,7 @@ class AIChatManager private constructor() {
 
         // Show "Listening..." on glasses
         executor.execute {
-            HebrewDisplayPipeline.displayText("Listening...", 24f)
+            showStatus("Listening...", 24f)
         }
 
         // Send mic enable command to G1
@@ -144,7 +175,7 @@ class AIChatManager private constructor() {
     // --- Core Pipeline ---
 
     private fun processAudioAndRespond() {
-        HebrewDisplayPipeline.displayText("Processing...", 20f)
+        showStatus("Processing...")
 
         // For now, use Android's SpeechRecognizer would require main thread.
         // Placeholder: the audio capture infra is ready; ASR integration depends on
@@ -156,13 +187,13 @@ class AIChatManager private constructor() {
     }
 
     private fun queryLLMAndDisplay(query: String) {
-        HebrewDisplayPipeline.displayText("Thinking...", 20f)
+        showStatus("Thinking...")
 
         conversationHistory.add(LLMClient.Message("user", query))
 
         val client = getActiveClient()
         if (!client.isConfigured()) {
-            HebrewDisplayPipeline.displayText("API key not set.\nGo to AI Settings on phone.", 18f)
+            showStatus("API key not set.\nGo to AI Settings on phone.", 18f)
             return
         }
 
@@ -217,10 +248,9 @@ class AIChatManager private constructor() {
     }
 
     private fun sendBmpToGlasses(bmpData: ByteArray) {
-        val sgc = CoreManager.getInstance().sgc
-        if (sgc is G1) {
-            sgc.displayBitmapImage(bmpData)
-        }
+        DisplayArbiter.claim(Owner.AI, this)
+        DisplayArbiter.submitBitmap(Owner.AI, bmpData)
+        HebrewDisplayPipeline.scheduleRelease(Owner.AI, IDLE_RELEASE_MS)
     }
 
     fun clearHistory() {

@@ -47,11 +47,11 @@ class MapRenderer {
     ): Bitmap {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        canvas.drawColor(Color.BLACK)
+        canvas.drawColor(Color.WHITE)
 
         // Draw route if available
         if (routePoints != null && routePoints.size >= 2) {
-            drawPolyline(canvas, routePoints, center, width, height, zoomRadius, 3f, Color.WHITE)
+            drawPolyline(canvas, routePoints, center, width, height, zoomRadius, 3f, Color.BLACK)
         }
 
         // Draw current position dot
@@ -95,7 +95,7 @@ class MapRenderer {
     ) {
         if (points.size < 2) return
 
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val paint = Paint().apply {
             this.color = color
             this.strokeWidth = strokeWidth
             style = Paint.Style.STROKE
@@ -116,14 +116,14 @@ class MapRenderer {
     }
 
     private fun drawPositionDot(canvas: Canvas, width: Int, height: Int) {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+        val paint = Paint().apply {
+            color = Color.BLACK
             style = Paint.Style.FILL
         }
         canvas.drawCircle(width / 2f, height / 2f, 5f, paint)
 
-        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.GRAY
+        val ringPaint = Paint().apply {
+            color = Color.BLACK
             style = Paint.Style.STROKE
             strokeWidth = 1.5f
         }
@@ -140,8 +140,8 @@ class MapRenderer {
         val tipX = cx + distance * sin(rad).toFloat()
         val tipY = cy - distance * cos(rad).toFloat()
 
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+        val paint = Paint().apply {
+            color = Color.BLACK
             style = Paint.Style.FILL
         }
 

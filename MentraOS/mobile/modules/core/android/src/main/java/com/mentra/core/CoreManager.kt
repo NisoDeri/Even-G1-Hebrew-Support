@@ -748,6 +748,11 @@ class CoreManager {
                 "MAN: viewState text: '${currentViewState.text}' (len=${currentViewState.text.length})"
         )
 
+        if (sgc is com.mentra.core.sgcs.G1) {
+            sendCurrentStateToG1(currentViewState)
+            return
+        }
+
         when (currentViewState.layoutType) {
             "text_wall" -> {
                 val isG1 = sgc is com.mentra.core.sgcs.G1
@@ -801,6 +806,54 @@ class CoreManager {
             else -> Bridge.log("MAN: UNHANDLED LAYOUT_TYPE ${currentViewState.layoutType}")
         }
         // }
+    }
+
+    /**
+     * G1: cloud/app views go through the DisplayArbiter as owner CLOUD, so they cannot draw
+     * over notifications, navigation or the dashboard (review bug 4). Hebrew becomes a BMP
+     * (the firmware font has no Hebrew), Latin stays native 0x4E text, empty/clear releases.
+     */
+    private fun sendCurrentStateToG1(state: ViewState) {
+        val owner = com.mentra.core.display.DisplayArbiter.Owner.CLOUD
+        val text = when (state.layoutType) {
+            "text_wall" -> state.text
+            "double_text_wall" -> "${state.topText}\n${state.bottomText}"
+            "reference_card" -> "${state.title}\n\n${state.text}"
+            "bitmap_view" -> {
+                val data = state.data
+                if (data.isNullOrEmpty()) {
+                    com.mentra.core.display.DisplayArbiter.release(owner)
+                } else {
+                    try {
+                        val bmp = android.util.Base64.decode(data, android.util.Base64.DEFAULT)
+                        com.mentra.core.display.DisplayArbiter.submitBitmap(owner, bmp, "main")
+                    } catch (e: Exception) {
+                        Bridge.log("MAN: bad bitmap_view data: ${e.message}")
+                    }
+                }
+                return
+            }
+            "clear_view" -> {
+                com.mentra.core.display.DisplayArbiter.release(owner)
+                return
+            }
+            else -> {
+                Bridge.log("MAN: UNHANDLED LAYOUT_TYPE ${state.layoutType}")
+                return
+            }
+        }
+        if (text.isBlank()) {
+            com.mentra.core.display.DisplayArbiter.release(owner)
+            return
+        }
+        if (com.mentra.core.hebrew.HebrewTextRenderer.containsHebrew(text)) {
+            val bmp = com.mentra.core.hebrew.HebrewTextRenderer.renderText(text)
+            if (bmp != null) {
+                com.mentra.core.display.DisplayArbiter.submitBitmap(owner, bmp, "main")
+                return
+            }
+        }
+        com.mentra.core.display.DisplayArbiter.submit(owner, com.mentra.core.display.DisplayArbiter.Frame.Text(text))
     }
 
     private fun parsePlaceholders(text: String): String {
@@ -986,21 +1039,18 @@ class CoreManager {
         // Show welcome message on first connect
         if (shouldSendBootingMessage) {
             shouldSendBootingMessage = false
-            executor.execute {
-                if (sgc is com.mentra.core.sgcs.G1) {
-                    // Show Hebrew welcome via BMP pipeline
-                    val welcomeText = "ברוכים הבאים ל-MentraOS\nHebrew Support Active"
-                    val bmpData = com.mentra.core.hebrew.HebrewTextRenderer.renderText(welcomeText)
-                    if (bmpData != null) {
-                        (sgc as com.mentra.core.sgcs.G1).displayBitmapImage(bmpData)
-                    } else {
-                        sgc?.sendTextWall("// MentraOS Connected")
-                    }
-                } else {
+            if (sgc is com.mentra.core.sgcs.G1) {
+                // Welcome card through the arbiter (owner SYSTEM, released after 3 s)
+                com.mentra.core.hebrew.HebrewDisplayPipeline.showTransient(
+                    com.mentra.core.display.DisplayArbiter.Owner.SYSTEM,
+                    "ברוכים הבאים\nHebrew Support Active", 22f, 3000L
+                )
+            } else {
+                executor.execute {
                     sgc?.sendTextWall("// MentraOS Connected")
+                    Thread.sleep(3000)
+                    sgc?.clearDisplay()
                 }
-                Thread.sleep(3000)
-                sgc?.clearDisplay()
             }
         }
 
@@ -1063,6 +1113,20 @@ class CoreManager {
             e.printStackTrace()
         }
 
+        // Navigation only registers a notification listener (GPS stays off unless the trail map
+        // is enabled), so it is cheap to keep on: Google Maps / Waze instructions show up as
+        // soon as a route starts.
+        try {
+            val navAuto = GlassesStore.store.get("core", "navigation_enabled") as? Boolean ?: true
+            if (navAuto) {
+                navigationManager = NavigationManager.getInstance()
+                navigationManager?.activate(Bridge.getContext())
+            }
+        } catch (e: Exception) {
+            Bridge.log("MAN: FAILED to activate navigation: ${e.message}")
+        }
+
+        com.mentra.core.display.DisplayArbiter.onGlassesReady()
         Bridge.log("MAN: ========== G1 Hebrew feature activation complete ==========")
     }
 
@@ -1072,6 +1136,7 @@ class CoreManager {
 
     fun handleDeviceDisconnected() {
         Bridge.log("MAN: Device disconnected")
+        com.mentra.core.display.DisplayArbiter.onGlassesDisconnected()
         GlassesStore.apply("glasses", "headUp", false)
     }
 
@@ -1087,13 +1152,25 @@ class CoreManager {
             if (com.mentra.core.features.CaptionsHebrewBridge.interceptDisplayText(text)) {
                 return
             }
-            sgc?.sendTextWall(text)
+            if (sgc is com.mentra.core.sgcs.G1) {
+                com.mentra.core.display.DisplayArbiter.submit(
+                    com.mentra.core.display.DisplayArbiter.Owner.CLOUD,
+                    com.mentra.core.display.DisplayArbiter.Frame.Text(text)
+                )
+            } else {
+                sgc?.sendTextWall(text)
+            }
         }
     }
 
     fun clearDisplay() {
         Bridge.log("MAN: Clearing Display")
-        sgc?.clearDisplay()
+        if (sgc is com.mentra.core.sgcs.G1) {
+            com.mentra.core.display.DisplayArbiter.release(com.mentra.core.display.DisplayArbiter.Owner.CLOUD)
+            com.mentra.core.display.DisplayArbiter.release(com.mentra.core.display.DisplayArbiter.Owner.CAPTIONS)
+        } else {
+            sgc?.clearDisplay()
+        }
     }
 
     fun displayEvent(event: Map<String, Any>) {

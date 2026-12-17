@@ -40,6 +40,10 @@ android {
   lintOptions {
     abortOnError false
   }
+  testOptions {
+    // JVM unit tests: android.* calls (Log etc.) return defaults instead of throwing
+    unitTests.returnDefaultValues = true
+  }
   packagingOptions {
     pickFirst '**/libjsc.so'
     pickFirst '**/libc++_shared.so'
@@ -89,6 +93,8 @@ dependencies {
 
   implementation 'com.google.protobuf:protobuf-java:4.32.0'
   implementation 'com.google.protobuf:protobuf-java-util:4.32.0'
+
+  testImplementation 'junit:junit:4.13.2'
 }
 
 // Force override onnxruntime version to 1.17.1

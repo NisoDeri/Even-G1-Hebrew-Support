@@ -1,10 +1,10 @@
 package com.mentra.core.hebrew
 
 import com.mentra.core.Bridge
-import com.mentra.core.CoreManager
 import com.mentra.core.GlassesStore
+import com.mentra.core.display.DisplayArbiter
+import com.mentra.core.display.DisplayArbiter.Owner
 import com.mentra.core.services.NotificationListener
-import com.mentra.core.sgcs.G1
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -56,7 +56,23 @@ class HebrewNotificationManager private constructor() :
     private var isActive = false
     var isDisplaying = false
         private set
-    @Volatile private var isSending = false
+    /** Highest-priority display owner: taps page through notifications while one is shown. */
+    private val displayClient = object : DisplayArbiter.Client {
+        override fun onGranted() {
+            if (isDisplaying) executor.execute { displayCurrentNotification() }
+        }
+
+        override fun onInput(input: DisplayArbiter.Input): Boolean {
+            when (input) {
+                DisplayArbiter.Input.TAP_RIGHT -> onNextTap()
+                DisplayArbiter.Input.TAP_LEFT -> onPreviousTap()
+                DisplayArbiter.Input.DOUBLE_TAP -> onExitTap()
+                // Keep the notification up through head movements until it times out.
+                DisplayArbiter.Input.HEAD_UP, DisplayArbiter.Input.HEAD_DOWN -> Unit
+            }
+            return true
+        }
+    }
     private val unreadCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private var dismissTask: java.util.concurrent.ScheduledFuture<*>? = null
     private val notifDisplaySeconds: Long
@@ -87,6 +103,8 @@ class HebrewNotificationManager private constructor() :
     }
 
     override fun onNotificationReceived(notification: NotificationListener.NotificationData) {
+        // Turn-by-turn updates belong to NavigationManager, not the notification popup.
+        if (notification.isNavigation) return
         Bridge.log("$TAG: >>> onNotificationReceived from ${notification.packageName}: '${notification.title}' / '${notification.text.take(50)}'")
         if (!isActive) {
             Bridge.log("$TAG: Feature not active, skipping")
@@ -141,16 +159,12 @@ class HebrewNotificationManager private constructor() :
 
         addToQueue(entry)
 
-        // Only render if we're not already mid-send. This prevents a burst of
-        // notifications (e.g. WhatsApp group) from flooding the BLE pipe.
-        if (!isSending) {
-            executor.execute {
-                currentIndex = 0
-                currentPage = 0
-                displayCurrentNotification()
-            }
-        } else {
-            Bridge.log("$TAG: Already sending, queued for later (queue size=${queue.size})")
+        // A burst (e.g. a WhatsApp group) is safe: the arbiter keeps only the newest pending
+        // frame, so at most one transfer is in flight plus one queued.
+        executor.execute {
+            currentIndex = 0
+            currentPage = 0
+            displayCurrentNotification()
         }
     }
 
@@ -215,8 +229,9 @@ class HebrewNotificationManager private constructor() :
      */
     fun onExitTap() {
         if (!isActive) return
-        clearGlassesDisplay()
+        dismissTask?.cancel(false)
         isDisplaying = false
+        clearGlassesDisplay()
         Bridge.log("$TAG: Exited notification view via double tap")
     }
 
@@ -246,7 +261,8 @@ class HebrewNotificationManager private constructor() :
             return
         }
 
-        sendBitmapToGlasses(bmpData)
+        DisplayArbiter.claim(Owner.NOTIFICATION, displayClient)
+        DisplayArbiter.submitBitmap(Owner.NOTIFICATION, bmpData, "main")
         scheduleAutoDismiss()
 
         val eventData = HashMap<String, Any>()
@@ -265,36 +281,15 @@ class HebrewNotificationManager private constructor() :
             if (isDisplaying) {
                 Bridge.log("$TAG: Auto-dismissing notification after ${notifDisplaySeconds}s")
                 isDisplaying = false
-                // Restore dashboard if it was active
-                val dashMgr = com.mentra.core.dashboard.DashboardManager.getInstance()
-                if (dashMgr.isFeatureActive) {
-                    dashMgr.refreshNow()
-                }
+                // The arbiter hands the screen back (navigation, dashboard if head is up, ...)
+                // or clears it. It no longer redraws the dashboard with the head down.
+                DisplayArbiter.release(Owner.NOTIFICATION)
             }
         }, notifDisplaySeconds, java.util.concurrent.TimeUnit.SECONDS)
     }
 
-    private fun sendBitmapToGlasses(bmpData: ByteArray) {
-        val sgc = CoreManager.getInstance().sgc
-        Bridge.log("$TAG: sendBitmapToGlasses: sgc=${sgc?.javaClass?.simpleName}, bmpSize=${bmpData.size}")
-        if (sgc is G1) {
-            isSending = true
-            try {
-                Bridge.log("$TAG: >>> SENDING ${bmpData.size} bytes BMP to G1 displayBitmapImage()")
-                sgc.displayBitmapImage(bmpData)
-                Bridge.emitBitmapToMirror(bmpData, "main")
-                Bridge.log("$TAG: <<< BMP sent successfully")
-            } finally {
-                isSending = false
-            }
-        } else {
-            Bridge.log("$TAG: SGC is not G1 (${sgc?.javaClass?.simpleName}), cannot send bitmap")
-        }
-    }
-
     private fun clearGlassesDisplay() {
-        val sgc = CoreManager.getInstance().sgc
-        sgc?.clearDisplay()
+        DisplayArbiter.release(Owner.NOTIFICATION)
     }
 
     // --- Queue Management ---
@@ -368,12 +363,7 @@ class HebrewNotificationManager private constructor() :
      * Useful for testing, dashboard, navigation hints, etc.
      */
     fun sendTextToGlasses(text: String, fontSize: Float = 20f) {
-        executor.execute {
-            val bmpData = renderer.renderPlainText(text, fontSize)
-            if (bmpData != null) {
-                sendBitmapToGlasses(bmpData)
-            }
-        }
+        HebrewDisplayPipeline.showTransient(Owner.SYSTEM, text, fontSize, notifDisplaySeconds * 1000)
     }
 
     /**

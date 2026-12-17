@@ -1,55 +1,49 @@
 package com.mentra.core.features
 
 import com.mentra.core.Bridge
-import com.mentra.core.CoreManager
 import com.mentra.core.GlassesStore
 import com.mentra.core.hebrew.HebrewDisplayPipeline
 import com.mentra.core.hebrew.HebrewTextRenderer
-import com.mentra.core.sgcs.G1
 
 /**
- * Bridges MentraOS live captions to the Hebrew BMP pipeline.
+ * Bridges live captions to the Hebrew BMP pipeline (the firmware's 0x4E text has no Hebrew).
  *
- * MentraOS captions already recognize Hebrew on the phone (via SherpaOnnx or cloud ASR).
- * The problem is that the default text display path uses 0x4E text commands which don't
- * support Hebrew glyphs on the G1 firmware.
- *
- * This bridge intercepts caption text when it contains Hebrew characters and re-renders
- * it as a 1-bit BMP using our HebrewTextRenderer, then sends the BMP instead of text.
- *
- * Integration: Call CaptionsHebrewBridge.interceptDisplayText() from CoreManager.displayText()
- * before calling sgc.sendTextWall(). If it returns true, the text was rendered as BMP and
- * the caller should skip the normal text path.
+ * Review bug 9: every ASR partial used to become a full BMP transfer (~0.5 s and one flash
+ * write each), so a backlog built up. Now identical text is skipped here and the arbiter
+ * sends at most one CAPTIONS frame per 2 s, always the latest.
  */
 object CaptionsHebrewBridge {
 
     private const val TAG = "CaptionsBridge"
 
+    @Volatile private var lastText = ""
+
     /**
-     * Attempt to render text as Hebrew BMP if it contains Hebrew characters.
-     * @return true if the text was handled (rendered as BMP), false to fall through to normal path
+     * Render text as a Hebrew BMP if it contains Hebrew.
+     * @return true if handled (caller skips the native 0x4E text path)
      */
     @JvmStatic
     fun interceptDisplayText(text: String): Boolean {
         if (!isEnabled()) return false
         if (!HebrewTextRenderer.containsHebrew(text)) return false
-
-        // Render as BMP and send to G1
-        Bridge.log("$TAG: Intercepting Hebrew text for BMP render: ${text.take(50)}...")
-        HebrewDisplayPipeline.displayTranscription(text, isFinal = true)
+        show(text, isFinal = true)
         return true
     }
 
-    /**
-     * Render live (partial) transcription text.
-     * Called frequently as ASR produces partial results.
-     */
+    /** Live (partial) transcription text, called as often as the ASR produces results. */
     @JvmStatic
     fun displayLiveCaption(text: String, isFinal: Boolean) {
         if (!isEnabled()) return
         if (!HebrewTextRenderer.containsHebrew(text) && !forceAllCaptions()) return
+        show(text, isFinal)
+    }
 
-        HebrewDisplayPipeline.displayTranscription(text, isFinal)
+    private fun show(text: String, isFinal: Boolean) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || trimmed == lastText) return
+        lastText = trimmed
+        Bridge.log("$TAG: caption (${if (isFinal) "final" else "partial"}): ${trimmed.take(40)}")
+        HebrewDisplayPipeline.displayTranscription(trimmed, isFinal)
     }
 
     private fun isEnabled(): Boolean {

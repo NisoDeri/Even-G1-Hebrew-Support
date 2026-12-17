@@ -8,6 +8,8 @@ interface DisplayStore {
   setDisplayEvent: (eventString: string) => void
   setNativeBmpEvent: (eventString: string) => void
   clearNativeBmp: () => void
+  /** The glasses were cleared (0x18): show an empty mirror. */
+  clearMirror: () => void
   view: string
   setView: (view: string) => void
 }
@@ -48,6 +50,9 @@ export const useDisplayStore = create<DisplayStore>((set, get) => ({
   },
   clearNativeBmp: () => {
     set({nativeBmpActive: false})
+  },
+  clearMirror: () => {
+    set({currentEvent: {}, mainEvent: {}, nativeBmpActive: false})
   },
   setView: (view: string) => {
     const currentView = get().view

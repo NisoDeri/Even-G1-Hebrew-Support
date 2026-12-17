@@ -82,6 +82,11 @@ export default function DeveloperSettingsScreen() {
           </Group>
 
           <Group title="Quick Links">
+            <RouteButton
+              label="G1 Debug"
+              subtitle="Display owner, BMP transfers, flash writes, raw packets"
+              onPress={() => push("/miniapps/settings/g1-debug")}
+            />
             <RouteButton label="Sitemap" subtitle="View the app's route map" onPress={() => push("/_sitemap")} />
 
             <RouteButton

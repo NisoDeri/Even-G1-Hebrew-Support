@@ -69,6 +69,9 @@ import com.mentra.core.utils.G1Text;
 import com.mentra.core.utils.SmartGlassesConnectionState;
 import com.mentra.lc3Lib.Lc3Cpp;
 import com.mentra.core.GlassesStore;
+import com.mentra.core.display.DisplayArbiter;
+import com.mentra.core.sgcs.g1.G1Debug;
+import com.mentra.core.sgcs.g1.G1Transport;
 
 public class G1 extends SGCManager {
     private static final String TAG = "WearableAi_EvenRealitiesG1SGC";
@@ -226,10 +229,39 @@ public class G1 extends SGCManager {
         this.bluetoothAdapter = BluetoothAdapter.getDefaultAdapter();
         this.shouldUseGlassesMic = false;
 
-        // Initialize bitmap executor for parallel operations
-        if (USE_PARALLEL_BITMAP_WRITES) {
-            bitmapExecutor = Executors.newFixedThreadPool(2);
-        }
+        // Single serialized writer per lens + reply correlation (review bugs 1-3)
+        transport = new G1Transport(new G1Transport.Link() {
+            @Override
+            public BluetoothGatt gatt(G1Transport.Side side) {
+                return side == G1Transport.Side.LEFT ? leftGlassGatt : rightGlassGatt;
+            }
+
+            @Override
+            public BluetoothGattCharacteristic txChar(G1Transport.Side side) {
+                return side == G1Transport.Side.LEFT ? leftTxChar : rightTxChar;
+            }
+
+            @Override
+            public boolean isConnected(G1Transport.Side side) {
+                return side == G1Transport.Side.LEFT ? isLeftConnected : isRightConnected;
+            }
+
+            @Override
+            public void awaitServicesReady() throws InterruptedException {
+                leftServicesWaiter.waitWhileTrue();
+                rightServicesWaiter.waitWhileTrue();
+            }
+
+            @Override
+            public long lastConnectionTimestamp() {
+                return lastConnectionTimestamp;
+            }
+
+            @Override
+            public boolean isKilled() {
+                return isKilled;
+            }
+        });
 
         // setup LC3 decoder
         if (lc3DecoderPtr == 0) {
@@ -292,8 +324,8 @@ public class G1 extends SGCManager {
                         // Stop any periodic transmissions
                         stopHeartbeat();
                         stopMicBeat();
-                        sendQueue.clear();
-                        Bridge.log("G1: Stopped heartbeat and mic beat; cleared sendQueue.");
+                        transport.onDisconnected();
+                        Bridge.log("G1: Stopped heartbeat and mic beat; cleared transport queues.");
 
                         updateConnectionState();
                         Bridge.log("G1: Updated connection state after disconnection.");
@@ -351,7 +383,7 @@ public class G1 extends SGCManager {
                     Log.e(TAG, "Unexpected connection state encountered for " + side + " glass: " + newState);
                     stopHeartbeat();
                     stopMicBeat();
-                    sendQueue.clear();
+                    transport.onDisconnected();
 
                     // Mark both sides as not ready (you could also clear both if one disconnects)
                     leftServicesWaiter.setTrue();
@@ -476,12 +508,8 @@ public class G1 extends SGCManager {
                     }
                 }
 
-                // clear the waiter
-                if ("Left".equals(side)) {
-                    leftWaiter.setFalse();
-                } else {
-                    rightWaiter.setFalse();
-                }
+                transport.onWriteComplete(
+                        "Left".equals(side) ? G1Transport.Side.LEFT : G1Transport.Side.RIGHT, status);
             }
 
             @Override
@@ -496,14 +524,45 @@ public class G1 extends SGCManager {
                 }
             }
 
+            // API 33+: the value is passed in and cannot be overwritten by the next notification.
             @Override
+            public void onCharacteristicChanged(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic,
+                    byte[] value) {
+                if (characteristic.getUuid().equals(UART_RX_CHAR_UUID) && value != null) {
+                    onRxPacket(gatt, value.clone());
+                }
+            }
+
+            // API < 33: copy the value NOW. The old code read getValue() later on the main
+            // thread, by which time a newer notification could have replaced it.
+            @Override
+            @SuppressWarnings("deprecation")
             public void onCharacteristicChanged(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic) {
+                if (characteristic.getUuid().equals(UART_RX_CHAR_UUID)) {
+                    byte[] value = characteristic.getValue();
+                    if (value != null) {
+                        onRxPacket(gatt, value.clone());
+                    }
+                }
+            }
+
+            private void onRxPacket(BluetoothGatt gatt, byte[] data) {
+                G1Transport.Side rxSide = "Left".equals(side) ? G1Transport.Side.LEFT : G1Transport.Side.RIGHT;
+                G1Debug.rx(rxSide.getLabel(), data);
+                // Complete any pending request/response first (BMP acks, debug requests).
+                transport.onNotify(rxSide, data);
+                if (data.length > 0 && (data[0] & 0xFF) == 0x39) {
+                    if (rxSide == G1Transport.Side.LEFT) {
+                        G1Debug.INSTANCE.setLastScreenStateLeft(G1Debug.hex(data, 32));
+                    } else {
+                        G1Debug.INSTANCE.setLastScreenStateRight(G1Debug.hex(data, 32));
+                    }
+                }
                 characteristicHandler.post(() -> {
-                    if (characteristic.getUuid().equals(UART_RX_CHAR_UUID)) {
-                        byte[] data = characteristic.getValue();
-                        String deviceName = gatt.getDevice().getName();
-                        if (deviceName == null)
-                            return;
+                    {
+                        // Use the GATT callback's side instead of the device name, which can
+                        // become null and silently drop events.
+                        String deviceName = "Right".equals(side) ? "R_" : "L_";
 
                         // Handle MIC audio data
                         if (data.length > 0 && (data[0] & 0xFF) == 0xF1) {
@@ -529,86 +588,36 @@ public class G1 extends SGCManager {
                                 }
                             }
                         }
-                        // HEAD UP MOVEMENTS
+                        // HEAD UP / DOWN (right lens IMU only). Routed through the display
+                        // arbiter so only the feature that owns the screen reacts (bug 4).
                         else if (data.length > 1 && (data[0] & 0xFF) == 0xF5 && (data[1] & 0xFF) == 0x02) {
-                            // Only check head movements from the right sensor
                             if (deviceName.contains("R_")) {
                                 Bridge.log("G1: HEAD UP MOVEMENT DETECTED");
                                 GlassesStore.INSTANCE.apply("glasses", "headUp", true);
-
-                                com.mentra.core.dashboard.DashboardManager dashMgr = com.mentra.core.dashboard.DashboardManager.getInstance();
-                                if (dashMgr.isFeatureActive()) {
-                                    dashMgr.onHeadUp();
-                                }
-
-                                com.mentra.core.navigation.NavigationManager navMgr = com.mentra.core.navigation.NavigationManager.getInstance();
-                                if (navMgr.isFeatureActive()) {
-                                    navMgr.onHeadUp();
-                                }
+                                DisplayArbiter.onHeadUp();
                             }
                         }
-                        // HEAD DOWN MOVEMENTS
                         else if (data.length > 1 && (data[0] & 0xFF) == 0xF5 && (data[1] & 0xFF) == 0x03) {
                             if (deviceName.contains("R_")) {
                                 Bridge.log("G1: HEAD DOWN MOVEMENT DETECTED");
                                 GlassesStore.INSTANCE.apply("glasses", "headUp", false);
-
-                                com.mentra.core.dashboard.DashboardManager dashMgr2 = com.mentra.core.dashboard.DashboardManager.getInstance();
-                                if (dashMgr2.isFeatureActive()) {
-                                    dashMgr2.onHeadDown();
-                                }
-
-                                com.mentra.core.navigation.NavigationManager navMgr2 = com.mentra.core.navigation.NavigationManager.getInstance();
-                                if (navMgr2.isFeatureActive()) {
-                                    navMgr2.onHeadDown();
-                                }
+                                DisplayArbiter.onHeadDown();
                             }
                         }
-                        // SINGLE TAP (TouchBar) - 0xF5 0x01
+                        // SINGLE TAP (TouchBar) - 0xF5 0x01. Recent firmware may not send these
+                        // at all (review F8); the debug screen's F5 log settles it per firmware.
                         else if (data.length > 1 && (data[0] & 0xFF) == 0xF5 && (data[1] & 0xFF) == 0x01) {
                             boolean isRight = deviceName.contains("R_");
                             Bridge.log("G1: SINGLE TAP from " + (isRight ? "Right" : "Left"));
                             Bridge.sendTouchEvent(DeviceTypes.G1, isRight ? "single_tap_right" : "single_tap_left", System.currentTimeMillis());
-
-                            boolean handled = false;
-
-                            // Notifications take priority when actively displaying
-                            HebrewNotificationManager hebrewMgr = HebrewNotificationManager.getInstance();
-                            if (hebrewMgr.isFeatureActive() && hebrewMgr.isDisplaying()) {
-                                if (isRight) {
-                                    hebrewMgr.onNextTap();
-                                } else {
-                                    hebrewMgr.onPreviousTap();
-                                }
-                                handled = true;
-                            }
-
-                            if (!handled) {
-                                com.mentra.core.dashboard.DashboardManager dashTapMgr = com.mentra.core.dashboard.DashboardManager.getInstance();
-                                if (dashTapMgr.isFeatureActive()) {
-                                    if (isRight) {
-                                        dashTapMgr.onRightTap();
-                                    } else {
-                                        dashTapMgr.onLeftTap();
-                                    }
-                                }
-                            }
+                            DisplayArbiter.onInput(isRight ? DisplayArbiter.Input.TAP_RIGHT : DisplayArbiter.Input.TAP_LEFT);
                         }
                         // DOUBLE TAP (TouchBar) - 0xF5 0x00
                         else if (data.length > 1 && (data[0] & 0xFF) == 0xF5 && (data[1] & 0xFF) == 0x00) {
                             boolean isRight = deviceName.contains("R_");
                             Bridge.log("G1: DOUBLE TAP from " + (isRight ? "Right" : "Left"));
                             Bridge.sendTouchEvent(DeviceTypes.G1, "double_tap", System.currentTimeMillis());
-
-                            HebrewNotificationManager hebrewMgr = HebrewNotificationManager.getInstance();
-                            if (hebrewMgr.isFeatureActive()) {
-                                hebrewMgr.onExitTap();
-                            }
-
-                            com.mentra.core.dashboard.DashboardManager dashDblMgr = com.mentra.core.dashboard.DashboardManager.getInstance();
-                            if (dashDblMgr.isFeatureActive()) {
-                                dashDblMgr.onDoubleTap();
-                            }
+                            DisplayArbiter.onInput(DisplayArbiter.Input.DOUBLE_TAP);
                         }
                         // EVEN AI START (Long press left TouchBar) - 0xF5 0x17
                         else if (data.length > 1 && (data[0] & 0xFF) == 0xF5 && (data[1] & 0xFF) == 0x17) {
@@ -1667,8 +1676,10 @@ public class G1 extends SGCManager {
 
     @Override
     public void clearDisplay() {
-        Bridge.log("G1: clearDisplay() - clearing text and BMP layers");
-        sendTextWall(" ");
+        // 0x18 alone leaves both text and BMP screens. Sending a blank 0x4E first (old code)
+        // switched the firmware to its Even AI text screen and caused the "Even AI is
+        // listening" / stock dashboard flash (review bug 6).
+        Bridge.log("G1: clearDisplay() - 0x18");
         clearBmpDisplay();
     }
 
@@ -1866,105 +1877,53 @@ public class G1 extends SGCManager {
     // }).start();
     // }
 
-    // Data class to represent a send request
-    private static class SendRequest {
-        final byte[] data;
-        final boolean onlyLeft;
-        final boolean onlyRight;
-        public int waitTime = -1;
+    // All writes go through G1Transport: one serialized writer per lens that waits for each
+    // write callback, retries busy writes and correlates replies (review bugs 1-3).
+    private G1Transport transport;
 
-        SendRequest(byte[] data, boolean onlyLeft, boolean onlyRight) {
-            this.data = data;
-            this.onlyLeft = onlyLeft;
-            this.onlyRight = onlyRight;
-        }
-
-        SendRequest(byte[] data, boolean onlyLeft, boolean onlyRight, int waitTime) {
-            this.data = data;
-            this.onlyLeft = onlyLeft;
-            this.onlyRight = onlyRight;
-            this.waitTime = waitTime;
-        }
-    }
-
-    // Queue to hold pending requests
-    private final BlockingQueue<SendRequest[]> sendQueue = new LinkedBlockingQueue<>();
-
-    private volatile boolean isWorkerRunning = false;
-
-    // Non-blocking function to add new send request
     private void sendDataSequentially(byte[] data, boolean onlyLeft) {
-        SendRequest[] chunks = { new SendRequest(data, onlyLeft, false) };
-        sendQueue.offer(chunks);
-        startWorkerIfNeeded();
+        transport.send(data, true, !onlyLeft, 0);
     }
 
-    // Non-blocking function to add new send request
     private void sendDataSequentially(byte[] data, boolean onlyLeft, int waitTime) {
-        SendRequest[] chunks = { new SendRequest(data, onlyLeft, false, waitTime) };
-        sendQueue.offer(chunks);
-        startWorkerIfNeeded();
+        transport.send(data, true, !onlyLeft, Math.max(0, waitTime));
     }
 
-    // Overloaded function to handle multiple chunks (List<byte[]>)
     private void sendDataSequentially(List<byte[]> data, boolean onlyLeft) {
-        sendDataSequentially(data, onlyLeft, false);
+        transport.sendBatch(data, true, !onlyLeft, 0);
     }
 
     private void sendDataSequentially(byte[] data, boolean onlyLeft, boolean onlyRight) {
-        SendRequest[] chunks = { new SendRequest(data, onlyLeft, onlyRight) };
-        sendQueue.offer(chunks);
-        startWorkerIfNeeded();
+        transport.send(data, !onlyRight, !onlyLeft, 0);
     }
 
     private void sendDataSequentially(byte[] data, boolean onlyLeft, boolean onlyRight, int waitTime) {
-        SendRequest[] chunks = { new SendRequest(data, onlyLeft, onlyRight, waitTime) };
-        sendQueue.offer(chunks);
-        startWorkerIfNeeded();
+        transport.send(data, !onlyRight, !onlyLeft, Math.max(0, waitTime));
     }
 
     private void sendDataSequentially(List<byte[]> data, boolean onlyLeft, boolean onlyRight) {
-        SendRequest[] chunks = new SendRequest[data.size()];
-        for (int i = 0; i < data.size(); i++) {
-            chunks[i] = new SendRequest(data.get(i), onlyLeft, onlyRight);
-        }
-        sendQueue.offer(chunks);
-        startWorkerIfNeeded();
+        transport.sendBatch(data, !onlyRight, !onlyLeft, 0);
     }
 
-    // Start the worker thread if it's not already running
-    private synchronized void startWorkerIfNeeded() {
-        if (!isWorkerRunning) {
-            isWorkerRunning = true;
-            new Thread(this::processQueue, "EvenRealitiesG1SGCProcessQueue").start();
+    /**
+     * Debug: write raw bytes to one or both lenses and wait for the replies.
+     * side: "L", "R" or "both". Returns "L: <hex>" / "R: <hex>" lines ("timeout" if none).
+     */
+    public String sendRawRequest(byte[] data, String side, long timeoutMs) {
+        if (data == null || data.length == 0) return "empty packet";
+        StringBuilder out = new StringBuilder();
+        if ("both".equalsIgnoreCase(side)) {
+            Map<G1Transport.Side, byte[]> replies = transport.requestBoth(data, timeoutMs);
+            for (G1Transport.Side s : G1Transport.Side.values()) {
+                byte[] r = replies.get(s);
+                out.append(s.getLabel()).append(": ").append(r == null ? "timeout" : G1Debug.hex(r, 64)).append('\n');
+            }
+        } else {
+            G1Transport.Side s = "R".equalsIgnoreCase(side) ? G1Transport.Side.RIGHT : G1Transport.Side.LEFT;
+            byte[] r = transport.request(s, data, timeoutMs);
+            out.append(s.getLabel()).append(": ").append(r == null ? "timeout" : G1Debug.hex(r, 64));
         }
-    }
-
-    // Fast send method for bitmap chunks - doesn't wait for write confirmation
-    private void sendBitmapChunkNoWait(byte[] data, boolean sendLeft, boolean sendRight) {
-        if (data == null || data.length == 0)
-            return;
-
-        // IMPORTANT: Set write type to NO_RESPONSE for fire-and-forget behavior
-        // This prevents waiting for BLE acknowledgments
-
-        // Send to right glass without waiting
-        if (sendRight && rightGlassGatt != null && rightTxChar != null && isRightConnected) {
-            rightTxChar.setValue(data);
-            rightTxChar.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
-            rightGlassGatt.writeCharacteristic(rightTxChar);
-            // Restore default write type
-            rightTxChar.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
-        }
-
-        // Send to left glass without waiting
-        if (sendLeft && leftGlassGatt != null && leftTxChar != null && isLeftConnected) {
-            leftTxChar.setValue(data);
-            leftTxChar.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
-            leftGlassGatt.writeCharacteristic(leftTxChar);
-            // Restore default write type
-            leftTxChar.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
-        }
+        return out.toString().trim();
     }
 
     public class BooleanWaiter {
@@ -1986,105 +1945,8 @@ public class G1 extends SGCManager {
         }
     }
 
-    private final BooleanWaiter leftWaiter = new BooleanWaiter();
-    private final BooleanWaiter rightWaiter = new BooleanWaiter();
     private final BooleanWaiter leftServicesWaiter = new BooleanWaiter();
     private final BooleanWaiter rightServicesWaiter = new BooleanWaiter();
-    private static final long INITIAL_CONNECTION_DELAY_MS = 350; // Adjust this value as needed
-
-    private void processQueue() {
-        // First wait until the services are setup and ready to receive data
-        Bridge.log("G1: PROC_QUEUE - waiting on services waiters");
-        try {
-            leftServicesWaiter.waitWhileTrue();
-            rightServicesWaiter.waitWhileTrue();
-        } catch (InterruptedException e) {
-            Bridge.log("G1: Interrupted waiting for descriptor writes: " + e.toString());
-        }
-        Bridge.log("G1: PROC_QUEUE - DONE waiting on services waiters");
-
-        while (!isKilled) {
-            try {
-                // Make sure services are ready before processing requests
-                leftServicesWaiter.waitWhileTrue();
-                rightServicesWaiter.waitWhileTrue();
-
-                // This will block until data is available - no CPU spinning!
-                SendRequest[] requests = sendQueue.take();
-
-                for (SendRequest request : requests) {
-                    if (request == null) {
-                        isWorkerRunning = false;
-                        break;
-                    }
-
-                    try {
-                        // Force an initial delay so BLE gets all setup
-                        long timeSinceConnection = System.currentTimeMillis() - lastConnectionTimestamp;
-                        if (timeSinceConnection < INITIAL_CONNECTION_DELAY_MS) {
-                            Thread.sleep(INITIAL_CONNECTION_DELAY_MS - timeSinceConnection);
-                        }
-
-                        boolean leftSuccess = true;
-                        boolean rightSuccess = true;
-
-                        // Start both writes without waiting
-                        boolean leftStarted = false;
-                        boolean rightStarted = false;
-
-                        // Start right glass write (non-blocking)
-                        if (!request.onlyLeft && rightGlassGatt != null && rightTxChar != null && isRightConnected) {
-                            rightWaiter.setTrue();
-                            rightTxChar.setValue(request.data);
-                            rightSuccess = rightGlassGatt.writeCharacteristic(rightTxChar);
-                            if (rightSuccess) {
-                                rightStarted = true;
-                                lastSendTimestamp = System.currentTimeMillis();
-                            }
-                        }
-
-                        // Start left glass write immediately (non-blocking)
-                        if (!request.onlyRight && leftGlassGatt != null && leftTxChar != null && isLeftConnected) {
-                            leftWaiter.setTrue();
-                            leftTxChar.setValue(request.data);
-                            leftSuccess = leftGlassGatt.writeCharacteristic(leftTxChar);
-                            if (leftSuccess) {
-                                leftStarted = true;
-                                lastSendTimestamp = System.currentTimeMillis();
-                            }
-                        }
-
-                        // Now wait for both to complete
-                        if (rightStarted) {
-                            rightWaiter.waitWhileTrue();
-                        }
-                        if (leftStarted) {
-                            leftWaiter.waitWhileTrue();
-                        }
-
-                        Thread.sleep(DELAY_BETWEEN_CHUNKS_SEND);
-
-                        // If the packet asked us to do a delay, then do it
-                        if (request.waitTime != -1) {
-                            Thread.sleep(request.waitTime);
-                        }
-                    } catch (InterruptedException e) {
-                        Bridge.log("G1: Error sending data: " + e.getMessage());
-                        if (isKilled)
-                            break;
-                    }
-                }
-            } catch (InterruptedException e) {
-                if (isKilled) {
-                    Bridge.log("G1: Process queue thread interrupted - shutting down");
-                    break;
-                }
-                Bridge.log("G1: Error in queue processing: " + e.getMessage());
-            }
-        }
-
-        Bridge.log("G1: Process queue thread exiting");
-    }
 
     // @Override
     // public void displayReferenceCardSimple(String title, String body, int
@@ -2230,18 +2092,6 @@ public class G1 extends SGCManager {
         // stop BLE scanning
         stopScan();
 
-        // Shutdown bitmap executor
-        if (bitmapExecutor != null) {
-            bitmapExecutor.shutdown();
-            try {
-                if (!bitmapExecutor.awaitTermination(1, TimeUnit.SECONDS)) {
-                    bitmapExecutor.shutdownNow();
-                }
-            } catch (InterruptedException e) {
-                bitmapExecutor.shutdownNow();
-            }
-        }
-
         if (bondingReceiver != null && isBondingReceiverRegistered) {
             context.unregisterReceiver(bondingReceiver);
             isBondingReceiverRegistered = false;
@@ -2323,12 +2173,7 @@ public class G1 extends SGCManager {
             lc3DecoderPtr = 0;
         }
 
-        sendQueue.clear();
-
-        // Add a dummy element to unblock the take() call if needed
-        sendQueue.offer(new SendRequest[0]); // is this needed?
-
-        isWorkerRunning = false;
+        transport.stop();
 
         isLeftConnected = false;
         isRightConnected = false;
@@ -2401,7 +2246,7 @@ public class G1 extends SGCManager {
         // if (CoreManager.getInstance().getPowerSavingMode()) {
             // sendExitCommand();
         // } else {
-            displayTextWall(" ");
+            sendExitCommand();
         // }
 
         // if (lastThingDisplayedWasAnImage) {
@@ -3137,32 +2982,10 @@ public class G1 extends SGCManager {
     // goHomeHandler.postDelayed(goHomeRunnable, n * 1000);
     // }
 
-    // BMP handling
+    // BMP handling. The transfer itself lives in G1Transport.sendBmp (chunks -> 0x20 -> 0x16,
+    // success only when both lenses reply C9, reset + one retry on failure).
 
-    // Add these class variables
-    private static final int BMP_CHUNK_SIZE = 194;
-    private static final byte[] GLASSES_ADDRESS = new byte[] { 0x00, 0x1c, 0x00, 0x00 };
-    private static final byte[] END_COMMAND = new byte[] { 0x20, 0x0d, 0x0e };
-    private static final int MAX_BMP_RETRY_ATTEMPTS = 10;
-    private static final long BMP_RETRY_DELAY_MS = 1000;
-
-    // Platform-specific timing (matching Flutter implementation)
-    // private static final long ANDROID_CHUNK_DELAY_MS = 5;
-    private static final long ANDROID_CHUNK_DELAY_MS = 8;
-    private static final long IOS_CHUNK_DELAY_MS = 8;
-    private static final long END_COMMAND_TIMEOUT_MS = 3000;
-    private static final long CRC_COMMAND_TIMEOUT_MS = 3000;
-    private static final long CHUNK_SEND_TIMEOUT_MS = 5000;
-
-    // Optimized bitmap display flags
-    private static final boolean USE_OPTIMIZED_BITMAP_DISPLAY = true;
-    private static final boolean USE_PARALLEL_BITMAP_WRITES = true;
-    private volatile boolean isSendingBitmap = false;
-
-    // Executor for parallel bitmap operations
-    private ExecutorService bitmapExecutor;
-
-    // Progress callback interface
+    // Progress callback interface (kept for API compatibility)
     public interface BmpProgressCallback {
         void onProgress(String side, int offset, int chunkIndex, int totalSize);
 
@@ -3172,537 +2995,56 @@ public class G1 extends SGCManager {
     }
 
     /**
-     * Inverts BMP pixel data by flipping all bits after the header.
-     * Matches iOS implementation exactly (G1.swift line 1790-1811)
-     *
-     * @param bmpData The original BMP data
-     * @return Inverted BMP data with pixel bits flipped
+     * Inverts BMP pixel data by flipping all bits after the 62-byte header
+     * (matches the iOS implementation, G1.swift).
      */
     private byte[] invertBmpPixels(byte[] bmpData) {
-        if (bmpData == null || bmpData.length <= 62) {
-            Bridge.log("G1: BMP data too small to contain pixel data");
-            return bmpData;
-        }
-
-        // BMP header is 62 bytes (14 byte file header + 40 byte DIB header + 8 byte color table)
         final int headerSize = 62;
         byte[] invertedData = new byte[bmpData.length];
-
-        // Copy header unchanged
         System.arraycopy(bmpData, 0, invertedData, 0, headerSize);
-
-        // Invert the pixel data (everything after the header)
         for (int i = headerSize; i < bmpData.length; i++) {
-            // Invert each byte (flip all bits)
             invertedData[i] = (byte) ~bmpData[i];
         }
-
-        Bridge.log("G1: Inverted BMP pixels: " + (bmpData.length - headerSize) + " bytes processed");
         return invertedData;
     }
 
-    public void displayBitmapImage(byte[] bmpData) {
-        displayBitmapImage(bmpData, null);
+    /**
+     * Send a 1-bit 576x136 BMP to both lenses. BLOCKS ~0.5-1 s; never call on the main thread.
+     * Features must not call this directly: go through DisplayArbiter.
+     *
+     * @return true only when both lenses acknowledged end + CRC.
+     */
+    public boolean displayBitmapImage(byte[] bmpData) {
+        return displayBitmapImage(bmpData, null);
     }
 
-    public void displayBitmapImage(byte[] bmpData, BmpProgressCallback callback) {
-        // Invert BMP pixels to match iOS implementation
-        byte[] invertedBmpData = invertBmpPixels(bmpData);
-
-        if (USE_OPTIMIZED_BITMAP_DISPLAY) {
-            displayBitmapImageOptimized(invertedBmpData, callback);
-        } else {
-            displayBitmapImageLegacy(invertedBmpData, callback);
+    public boolean displayBitmapImage(byte[] bmpData, BmpProgressCallback callback) {
+        if (bmpData == null || bmpData.length <= 62) {
+            Log.e(TAG, "Invalid BMP data provided");
+            if (callback != null) callback.onError("both", "Invalid BMP data");
+            return false;
         }
-    }
-
-    // Optimized bitmap display using iOS-like approach
-    private void displayBitmapImageOptimized(byte[] bmpData, BmpProgressCallback callback) {
-        Bridge.log("G1: Starting OPTIMIZED BMP display process");
-
-        try {
-            if (bmpData == null || bmpData.length == 0) {
-                Log.e(TAG, "Invalid BMP data provided");
-                if (callback != null)
-                    callback.onError("both", "Invalid BMP data");
-                return;
-            }
-
-            isSendingBitmap = true;
-            long startTime = System.currentTimeMillis();
-
-            Bridge.log("G1: Processing BMP data, size: " + bmpData.length + " bytes");
-            List<byte[]> chunks = createBmpChunks(bmpData);
-            Bridge.log("G1: Created " + chunks.size() + " chunks");
-
-            // Send chunks using optimized method
-            boolean chunksSuccess = sendBmpChunksOptimized(chunks, callback);
-            if (!chunksSuccess) {
-                Log.e(TAG, "Failed to send BMP chunks");
-                if (callback != null)
-                    callback.onError("both", "Failed to send chunks");
-                return;
-            }
-
-            // Send end command - this needs confirmation
-            boolean endSuccess = sendBmpEndCommandOptimized();
-            if (!endSuccess) {
-                Log.e(TAG, "Failed to send BMP end command");
-                if (callback != null)
-                    callback.onError("both", "Failed to send end command");
-                return;
-            }
-
-            // Send CRC - this needs confirmation
-            boolean crcSuccess = sendBmpCrcOptimized(bmpData);
-            if (!crcSuccess) {
-                Log.e(TAG, "Failed to send BMP CRC");
-                if (callback != null)
-                    callback.onError("both", "CRC check failed");
-                return;
-            }
-
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            // A BMP transfer takes ~0.5 s; doing it on the UI thread freezes the app.
+            Bridge.log("G1: displayBitmapImage called on main thread - moving to a worker");
+            new Thread(() -> displayBitmapImage(bmpData, callback), "G1BmpSend").start();
+            return true;
+        }
+        byte[] inverted = invertBmpPixels(bmpData);
+        boolean ok = transport.sendBmp(inverted);
+        if (ok) {
             lastThingDisplayedWasAnImage = true;
-
-            long totalTime = System.currentTimeMillis() - startTime;
-            Bridge.log("G1: BMP display completed in " + totalTime + "ms");
-
-            if (callback != null) {
-                callback.onSuccess("both");
-            }
-
-        } catch (Exception e) {
-            Log.e(TAG, "Error in displayBitmapImageOptimized: " + e.getMessage());
-            if (callback != null)
-                callback.onError("both", "Exception: " + e.getMessage());
-        } finally {
-            isSendingBitmap = false;
+            if (callback != null) callback.onSuccess("both");
+        } else if (callback != null) {
+            callback.onError("both", G1Debug.INSTANCE.getLastBmpError());
         }
+        return ok;
     }
 
-    // Legacy method for fallback
-    private void displayBitmapImageLegacy(byte[] bmpData, BmpProgressCallback callback) {
-        Bridge.log("G1: Starting LEGACY BMP display process");
-
-        try {
-            if (bmpData == null || bmpData.length == 0) {
-                Log.e(TAG, "Invalid BMP data provided");
-                if (callback != null)
-                    callback.onError("both", "Invalid BMP data");
-                return;
-            }
-            Bridge.log("G1: Processing BMP data, size: " + bmpData.length + " bytes");
-            // Split into chunks and send
-            List<byte[]> chunks = createBmpChunks(bmpData);
-            Bridge.log("G1: Created " + chunks.size() + " chunks");
-
-            // Send all chunks
-            sendBmpChunks(chunks);
-            // Send all chunks with progress
-            boolean chunksSuccess = sendBmpChunksWithProgress(chunks, callback);
-            if (!chunksSuccess) {
-                Log.e(TAG, "Failed to send BMP chunks");
-                if (callback != null)
-                    callback.onError("both", "Failed to send chunks");
-                return;
-            }
-
-            // Send end command with retry
-            boolean endSuccess = sendBmpEndCommandWithRetry();
-            if (!endSuccess) {
-                Log.e(TAG, "Failed to send BMP end command");
-                if (callback != null)
-                    callback.onError("both", "Failed to send end command");
-                return;
-            }
-
-            // Calculate and send CRC with proper algorithm
-            boolean crcSuccess = sendBmpCrcWithRetry(bmpData);
-            if (!crcSuccess) {
-                Log.e(TAG, "Failed to send BMP CRC");
-                if (callback != null)
-                    callback.onError("both", "CRC check failed");
-                return;
-            }
-
-            lastThingDisplayedWasAnImage = true;
-
-            if (callback != null) {
-                callback.onSuccess("both");
-            }
-
-            Bridge.log("G1: BMP display process completed successfully");
-
-        } catch (Exception e) {
-            Log.e(TAG, "Error in displayBitmapImage: " + e.getMessage());
-            if (callback != null)
-                callback.onError("both", "Exception: " + e.getMessage());
-        }
-    }
-
-    private List<byte[]> createBmpChunks(byte[] bmpData) {
-        List<byte[]> chunks = new ArrayList<>();
-        int totalChunks = (int) Math.ceil((double) bmpData.length / BMP_CHUNK_SIZE);
-        Bridge.log("G1: Creating " + totalChunks + " chunks from " + bmpData.length + " bytes");
-
-        for (int i = 0; i < totalChunks; i++) {
-            int start = i * BMP_CHUNK_SIZE;
-            int end = Math.min(start + BMP_CHUNK_SIZE, bmpData.length);
-            byte[] chunk = Arrays.copyOfRange(bmpData, start, end);
-
-            // First chunk needs address bytes
-            if (i == 0) {
-                byte[] headerWithAddress = new byte[2 + GLASSES_ADDRESS.length + chunk.length];
-                headerWithAddress[0] = 0x15; // Command
-                headerWithAddress[1] = (byte) (i & 0xFF); // Sequence
-                System.arraycopy(GLASSES_ADDRESS, 0, headerWithAddress, 2, GLASSES_ADDRESS.length);
-                System.arraycopy(chunk, 0, headerWithAddress, 6, chunk.length);
-                chunks.add(headerWithAddress);
-            } else {
-                byte[] header = new byte[2 + chunk.length];
-                header[0] = 0x15; // Command
-                header[1] = (byte) (i & 0xFF); // Sequence
-                System.arraycopy(chunk, 0, header, 2, chunk.length);
-                chunks.add(header);
-            }
-        }
-        return chunks;
-    }
-
-    private boolean sendBmpChunksWithProgress(List<byte[]> chunks, BmpProgressCallback callback) {
-        if (updatingScreen)
-            return false;
-
-        for (int i = 0; i < chunks.size(); i++) {
-            byte[] chunk = chunks.get(i);
-            Bridge.log("G1: Sending chunk " + i + " of " + chunks.size() + ", size: " + chunk.length);
-
-            boolean success = sendDataSequentiallyWithTimeout(chunk, CHUNK_SEND_TIMEOUT_MS);
-            if (!success) {
-                Log.e(TAG, "Failed to send chunk " + i);
-                return false;
-            }
-
-            // Report progress
-            if (callback != null) {
-                int offset = i * BMP_CHUNK_SIZE;
-                callback.onProgress("both", offset, i, chunks.size() * BMP_CHUNK_SIZE);
-            }
-
-            // Platform-specific delay between chunks (matching Flutter implementation)
-            try {
-                Thread.sleep(ANDROID_CHUNK_DELAY_MS);
-            } catch (InterruptedException e) {
-                Log.e(TAG, "Sleep interrupted: " + e.getMessage());
-                return false;
-            }
-        }
-        return true;
-    }
-
-    // Optimized chunk sending - mimics iOS approach
-    private boolean sendBmpChunksOptimized(List<byte[]> chunks, BmpProgressCallback callback) {
-        if (updatingScreen)
-            return false;
-
-        Bridge.log("G1: Sending " + chunks.size() + " chunks using OPTIMIZED method");
-
-        // Send all chunks except last without waiting for response
-        for (int i = 0; i < chunks.size() - 1; i++) {
-            byte[] chunk = chunks.get(i);
-            final int chunkIndex = i;
-
-            if (USE_PARALLEL_BITMAP_WRITES && bitmapExecutor != null) {
-                // Send to both glasses in parallel using executor
-                CountDownLatch latch = new CountDownLatch(2);
-
-                // Send to left glass
-                bitmapExecutor.execute(() -> {
-                    try {
-                        if (leftGlassGatt != null && leftTxChar != null && isLeftConnected) {
-                            synchronized (leftTxChar) {
-                                leftTxChar.setValue(chunk);
-                                leftTxChar.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
-                                leftGlassGatt.writeCharacteristic(leftTxChar);
-                                leftTxChar.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
-                            }
-                        }
-                    } finally {
-                        latch.countDown();
-                    }
-                });
-
-                // Send to right glass
-                bitmapExecutor.execute(() -> {
-                    try {
-                        if (rightGlassGatt != null && rightTxChar != null && isRightConnected) {
-                            synchronized (rightTxChar) {
-                                rightTxChar.setValue(chunk);
-                                rightTxChar.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
-                                rightGlassGatt.writeCharacteristic(rightTxChar);
-                                rightTxChar.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
-                            }
-                        }
-                    } finally {
-                        latch.countDown();
-                    }
-                });
-
-                // Wait for both to complete (but don't wait for BLE response)
-                try {
-                    latch.await(50, TimeUnit.MILLISECONDS); // Short timeout
-                } catch (InterruptedException e) {
-                    // Continue anyway
-                }
-            } else {
-                // Fall back to sequential but still no wait
-                sendBitmapChunkNoWait(chunk, true, true);
-            }
-
-            // Report progress
-            if (callback != null) {
-                int offset = chunkIndex * BMP_CHUNK_SIZE;
-                callback.onProgress("both", offset, chunkIndex, chunks.size() * BMP_CHUNK_SIZE);
-            }
-
-            // Small delay between chunks (iOS uses 8ms)
-            try {
-                Thread.sleep(ANDROID_CHUNK_DELAY_MS);
-            } catch (InterruptedException e) {
-                Log.e(TAG, "Sleep interrupted: " + e.getMessage());
-                return false;
-            }
-        }
-
-        // Last chunk - wait for confirmation (like iOS)
-        if (!chunks.isEmpty()) {
-            byte[] lastChunk = chunks.get(chunks.size() - 1);
-            Bridge.log("G1: Sending last chunk with confirmation");
-
-            boolean success = sendDataSequentiallyWithTimeout(lastChunk, 2000); // Shorter timeout for last chunk
-            if (!success) {
-                Log.e(TAG, "Failed to send last chunk");
-                return false;
-            }
-
-            if (callback != null) {
-                int offset = (chunks.size() - 1) * BMP_CHUNK_SIZE;
-                callback.onProgress("both", offset, chunks.size() - 1, chunks.size() * BMP_CHUNK_SIZE);
-            }
-        }
-
-        return true;
-    }
-
-    // Optimized end command sending
-    private boolean sendBmpEndCommandOptimized() {
-        Bridge.log("G1: Sending BMP end command (optimized)");
-
-        // End command needs confirmation, but with shorter timeout
-        boolean success = sendDataSequentiallyWithTimeout(END_COMMAND, 1000);
-        if (success) {
-            Bridge.log("G1: BMP end command sent successfully");
-
-            // Small delay after end command
-            try {
-                Thread.sleep(10);
-            } catch (InterruptedException e) {
-                // Ignore
-            }
-        }
-        return success;
-    }
-
-    // Optimized CRC sending
-    private boolean sendBmpCrcOptimized(byte[] bmpData) {
-        // Create data with address for CRC calculation
-        byte[] dataWithAddress = new byte[GLASSES_ADDRESS.length + bmpData.length];
-        System.arraycopy(GLASSES_ADDRESS, 0, dataWithAddress, 0, GLASSES_ADDRESS.length);
-        System.arraycopy(bmpData, 0, dataWithAddress, GLASSES_ADDRESS.length, bmpData.length);
-
-        // Calculate CRC32
-        CRC32 crc = new CRC32();
-        crc.update(dataWithAddress);
-        long crcValue = crc.getValue();
-
-        // Create CRC command packet
-        byte[] crcCommand = new byte[5];
-        crcCommand[0] = 0x16; // CRC command
-        crcCommand[1] = (byte) ((crcValue >> 24) & 0xFF);
-        crcCommand[2] = (byte) ((crcValue >> 16) & 0xFF);
-        crcCommand[3] = (byte) ((crcValue >> 8) & 0xFF);
-        crcCommand[4] = (byte) (crcValue & 0xFF);
-
-        Bridge.log("G1: Sending CRC command (optimized), CRC value: " + Long.toHexString(crcValue));
-
-        // CRC needs confirmation, but with shorter timeout
-        boolean success = sendDataSequentiallyWithTimeout(crcCommand, 1000);
-        if (success) {
-            Bridge.log("G1: CRC command sent successfully");
-        }
-        return success;
-    }
-
-    private boolean sendDataSequentiallyWithTimeout(byte[] data, long timeoutMs) {
-        // Create a future to track the send operation
-        final boolean[] success = { false };
-        final CountDownLatch latch = new CountDownLatch(1);
-
-        // Send the data asynchronously
-        new Thread(() -> {
-            try {
-                sendDataSequentially(data);
-                success[0] = true;
-            } catch (Exception e) {
-                Log.e(TAG, "Error sending data: " + e.getMessage());
-                success[0] = false;
-            } finally {
-                latch.countDown();
-            }
-        }).start();
-
-        // Wait for completion or timeout
-        try {
-            boolean completed = latch.await(timeoutMs, TimeUnit.MILLISECONDS);
-            return completed && success[0];
-        } catch (InterruptedException e) {
-            Log.e(TAG, "Timeout waiting for data send");
-            return false;
-        }
-    }
-
-    private boolean sendBmpEndCommandWithRetry() {
-        if (updatingScreen)
-            return false;
-
-        for (int attempt = 0; attempt < MAX_BMP_RETRY_ATTEMPTS; attempt++) {
-            Bridge.log("G1: Sending BMP end command, attempt " + (attempt + 1));
-
-            boolean success = sendDataSequentiallyWithTimeout(END_COMMAND, END_COMMAND_TIMEOUT_MS);
-            if (success) {
-                Bridge.log("G1: BMP end command sent successfully");
-                return true;
-            }
-
-            Log.w(TAG, "BMP end command failed, attempt " + (attempt + 1));
-
-            // Wait before retry
-            try {
-                Thread.sleep(BMP_RETRY_DELAY_MS);
-            } catch (InterruptedException e) {
-                Log.e(TAG, "Sleep interrupted during retry");
-                return false;
-            }
-        }
-
-        Log.e(TAG, "Failed to send BMP end command after " + MAX_BMP_RETRY_ATTEMPTS + " attempts");
-        return false;
-    }
-
-    private boolean sendBmpCrcWithRetry(byte[] bmpData) {
-        // Create data with address for CRC calculation
-        byte[] dataWithAddress = new byte[GLASSES_ADDRESS.length + bmpData.length];
-        System.arraycopy(GLASSES_ADDRESS, 0, dataWithAddress, 0, GLASSES_ADDRESS.length);
-        System.arraycopy(bmpData, 0, dataWithAddress, GLASSES_ADDRESS.length, bmpData.length);
-
-        // Calculate CRC32-XZ (using standard CRC32 for now, but should be Crc32Xz)
-        CRC32 crc = new CRC32();
-        crc.update(dataWithAddress);
-        long crcValue = crc.getValue();
-
-        // Create CRC command packet
-        byte[] crcCommand = new byte[5];
-        crcCommand[0] = 0x16; // CRC command
-        crcCommand[1] = (byte) ((crcValue >> 24) & 0xFF);
-        crcCommand[2] = (byte) ((crcValue >> 16) & 0xFF);
-        crcCommand[3] = (byte) ((crcValue >> 8) & 0xFF);
-        crcCommand[4] = (byte) (crcValue & 0xFF);
-
-        Bridge.log("G1: Sending CRC command, CRC value: " + Long.toHexString(crcValue));
-
-        // Send CRC with retry
-        for (int attempt = 0; attempt < MAX_BMP_RETRY_ATTEMPTS; attempt++) {
-            boolean success = sendDataSequentiallyWithTimeout(crcCommand, CRC_COMMAND_TIMEOUT_MS);
-            if (success) {
-                Bridge.log("G1: CRC command sent successfully");
-                return true;
-            }
-
-            Log.w(TAG, "CRC command failed, attempt " + (attempt + 1));
-
-            try {
-                Thread.sleep(BMP_RETRY_DELAY_MS);
-            } catch (InterruptedException e) {
-                Log.e(TAG, "Sleep interrupted during CRC retry");
-                return false;
-            }
-        }
-
-        Log.e(TAG, "Failed to send CRC command after " + MAX_BMP_RETRY_ATTEMPTS + " attempts");
-        return false;
-    }
-
-    // Legacy methods for backward compatibility
-    private void sendBmpChunks(List<byte[]> chunks) {
-        sendBmpChunksWithProgress(chunks, null);
-    }
-
-    private void sendBmpEndCommand() {
-        sendBmpEndCommandWithRetry();
-    }
-
-    private void sendBmpCRC(byte[] bmpData) {
-        sendBmpCrcWithRetry(bmpData);
-    }
-
-    private void sendBmpToSide(byte[] bmpData, String side) {
-        // For now, send to both sides but could be modified for side-specific sending
-        displayBitmapImage(bmpData, new BmpProgressCallback() {
-            @Override
-            public void onProgress(String side, int offset, int chunkIndex, int totalSize) {
-                Bridge.log("G1: BMP progress for " + side + ": " + offset + "/" + totalSize);
-            }
-
-            @Override
-            public void onSuccess(String side) {
-                Bridge.log("G1: BMP sent successfully to " + side);
-            }
-
-            @Override
-            public void onError(String side, String error) {
-                Log.e(TAG, "BMP error for " + side + ": " + error);
-            }
-        });
-    }
-
-    private byte[] loadBmpFromFile(String filePath) {
-        try {
-            java.io.File file = new java.io.File(filePath);
-            if (!file.exists()) {
-                Log.e(TAG, "BMP file does not exist: " + filePath);
-                return null;
-            }
-
-            // Read file into byte array
-            byte[] fileData = new byte[(int) file.length()];
-            try (java.io.FileInputStream fis = new java.io.FileInputStream(file)) {
-                fis.read(fileData);
-            }
-
-            // Convert to 1-bit BMP format if needed
-            return convertTo1BitBmp(fileData);
-
-        } catch (Exception e) {
-            Log.e(TAG, "Error loading BMP file: " + e.getMessage());
-            return null;
-        }
-    }
-
-    private byte[] convertTo1BitBmp(byte[] originalBmp) {
-        // This is a placeholder - in a real implementation, you'd convert the BMP to
-        // 1-bit format
-        // For now, we'll assume the input is already in the correct format
-        return originalBmp;
+    /** Different image per lens (experimental depth-by-disparity mode). Blocking, like above. */
+    public boolean displayBitmapImagePerEye(byte[] leftBmp, byte[] rightBmp) {
+        if (leftBmp == null || rightBmp == null || leftBmp.length <= 62 || rightBmp.length <= 62) return false;
+        return transport.sendBmp(invertBmpPixels(leftBmp), invertBmpPixels(rightBmp));
     }
 
     private byte[] loadEmptyBmpFromAssets() {
@@ -3716,193 +3058,14 @@ public class G1 extends SGCManager {
         }
     }
 
+    /** 0x18: leave the current firmware screen (BMP, text, Even AI) and return to idle. */
     public void clearBmpDisplay() {
-        if (updatingScreen)
-            return;
-        Bridge.log("G1: Clearing BMP display with EXIT command");
-        byte[] exitCommand = new byte[] { 0x18 };
-        sendDataSequentially(exitCommand);
+        Bridge.log("G1: Clearing display with EXIT (0x18)");
+        sendDataSequentially(new byte[] { 0x18 }, false);
     }
 
     public void exitBmp() {
         clearBmpDisplay();
-    }
-
-    // Enhanced error handling and validation
-    public boolean validateBmpFormat(byte[] bmpData) {
-        if (bmpData == null || bmpData.length < 54) { // Minimum BMP header size
-            Log.e(TAG, "Invalid BMP data: null or too short");
-            return false;
-        }
-
-        // Check BMP signature
-        if (bmpData[0] != 'B' || bmpData[1] != 'M') {
-            Log.e(TAG, "Invalid BMP signature");
-            return false;
-        }
-
-        // Check if it's 1-bit format (simplified check)
-        int bitsPerPixel = bmpData[28] & 0xFF;
-        if (bitsPerPixel != 1) {
-            Log.w(TAG, "BMP is not 1-bit format (bits per pixel: " + bitsPerPixel + ")");
-        }
-
-        return true;
-    }
-
-    // Batch processing with progress
-    public void sendBmpBatch(List<String> bmpPaths, BmpProgressCallback callback) {
-        for (int i = 0; i < bmpPaths.size(); i++) {
-            String path = bmpPaths.get(i);
-
-            if (callback != null) {
-                callback.onProgress("batch", i, i, bmpPaths.size());
-            }
-
-            try {
-                byte[] bmpData = loadBmpFromFile(path);
-                if (bmpData != null && validateBmpFormat(bmpData)) {
-                    displayBitmapImage(bmpData, new BmpProgressCallback() {
-                        @Override
-                        public void onProgress(String side, int offset, int chunkIndex, int totalSize) {
-                            // Individual image progress
-                        }
-
-                        @Override
-                        public void onSuccess(String side) {
-                            Bridge.log("G1: Successfully sent BMP: " + path);
-                        }
-
-                        @Override
-                        public void onError(String side, String error) {
-                            Log.e(TAG, "Failed to send BMP " + path + ": " + error);
-                            if (callback != null) {
-                                callback.onError("batch", "Failed to send " + path + ": " + error);
-                            }
-                        }
-                    });
-
-                    // Delay between images
-                    Thread.sleep(2000);
-                } else {
-                    Log.e(TAG, "Invalid BMP format: " + path);
-                    if (callback != null) {
-                        callback.onError("batch", "Invalid BMP format: " + path);
-                    }
-                }
-            } catch (Exception e) {
-                Log.e(TAG, "Error processing BMP " + path + ": " + e.getMessage());
-                if (callback != null) {
-                    callback.onError("batch", "Error processing " + path + ": " + e.getMessage());
-                }
-            }
-        }
-
-        if (callback != null) {
-            callback.onSuccess("batch");
-        }
-    }
-
-    private void sendLoremIpsum() {
-        if (updatingScreen)
-            return;
-        String text = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. ";
-        sendDataSequentially(createTextWallChunks(text));
-    }
-
-    // Enhanced clearing with state management
-    public void clearBmpDisplayWithState() {
-        if (updatingScreen) {
-            Bridge.log("G1: Screen update in progress, queuing clear command");
-            // Queue the clear command for later
-            handler.postDelayed(this::clearBmpDisplay, 1000);
-            return;
-        }
-
-        Bridge.log("G1: Clearing BMP display with EXIT command");
-        updatingScreen = true;
-
-        try {
-            byte[] exitCommand = new byte[] { 0x18 };
-            boolean success = sendDataSequentiallyWithTimeout(exitCommand, 2000);
-            if (success) {
-                lastThingDisplayedWasAnImage = false;
-                Bridge.log("G1: BMP display cleared successfully");
-            } else {
-                Log.e(TAG, "Failed to clear BMP display");
-            }
-        } finally {
-            updatingScreen = false;
-        }
-    }
-
-    // Optimized batch clearing
-    public void clearAndDisplayBmp(byte[] bmpData, BmpProgressCallback callback) {
-        if (updatingScreen) {
-            Bridge.log("G1: Screen update in progress, cannot clear and display");
-            if (callback != null)
-                callback.onError("both", "Screen update in progress");
-            return;
-        }
-
-        // Clear first, then display
-        clearBmpDisplayWithState();
-
-        // Small delay to ensure clear completes
-        handler.postDelayed(() -> {
-            displayBitmapImage(bmpData, callback);
-        }, 500);
-    }
-
-    // Efficient multiple image display with clearing
-    public void displayBmpSequence(List<byte[]> bmpDataList, BmpProgressCallback callback) {
-        if (bmpDataList == null || bmpDataList.isEmpty()) {
-            Log.e(TAG, "No BMP data provided for sequence");
-            if (callback != null)
-                callback.onError("sequence", "No BMP data provided");
-            return;
-        }
-
-        displayBmpSequenceInternal(bmpDataList, 0, callback);
-    }
-
-    private void displayBmpSequenceInternal(List<byte[]> bmpDataList, int index, BmpProgressCallback callback) {
-        if (index >= bmpDataList.size()) {
-            Bridge.log("G1: BMP sequence completed");
-            if (callback != null)
-                callback.onSuccess("sequence");
-            return;
-        }
-
-        byte[] bmpData = bmpDataList.get(index);
-        displayBitmapImage(bmpData, new BmpProgressCallback() {
-            @Override
-            public void onProgress(String side, int offset, int chunkIndex, int totalSize) {
-                if (callback != null) {
-                    // Calculate overall progress including sequence position
-                    int overallProgress = (index * 100) / bmpDataList.size();
-                    callback.onProgress("sequence", overallProgress, index, bmpDataList.size());
-                }
-            }
-
-            @Override
-            public void onSuccess(String side) {
-                Bridge.log("G1: BMP " + (index + 1) + " of " + bmpDataList.size() + " displayed successfully");
-
-                // Schedule next image with delay
-                handler.postDelayed(() -> {
-                    displayBmpSequenceInternal(bmpDataList, index + 1, callback);
-                }, 2000); // 2 second delay between images
-            }
-
-            @Override
-            public void onError(String side, String error) {
-                Log.e(TAG, "Failed to display BMP " + (index + 1) + ": " + error);
-                if (callback != null) {
-                    callback.onError("sequence", "Failed to display BMP " + (index + 1) + ": " + error);
-                }
-            }
-        });
     }
 
     private void quickRestartG1() {

@@ -221,6 +221,54 @@ export type HebrewNotificationDisplayedEvent = {
   appName: string
 }
 
+export type NavigationStatus = {
+  active: boolean
+  navigating: boolean
+  direction: string
+  instruction: string
+  distance: string
+  eta: string
+  hasIcon: boolean
+  gpsTrail: boolean
+  hasPosition: boolean
+}
+
+export type TeleprompterStatus = {
+  active: boolean
+  page: number
+  totalPages: number
+  autoScroll: boolean
+}
+
+export type G1DebugInfo = {
+  connected: boolean
+  rawLogEnabled: boolean
+  bmpOk: number
+  bmpFailed: number
+  bmpRecoveries: number
+  writeRetries: number
+  writeFailures: number
+  lastBmpMs: number
+  lastBmpError: string
+  flashWritesLastHour: number
+  screenStateLeft: string
+  screenStateRight: string
+  f5Events: string[]
+  packets: string[]
+  arbiter: {
+    owner: string
+    claims: string[]
+    headUp: boolean
+    framesSent: number
+    framesDropped: number
+    framesDeduped: number
+    framesCoalesced: number
+    lastEvent: string
+  }
+  navigation: NavigationStatus
+  teleprompter: TeleprompterStatus
+}
+
 // Union type of all core events
 export type CoreEvent = Parameters<CoreModuleEvents[keyof CoreModuleEvents]>[0]
 
@@ -262,6 +310,8 @@ export type CoreModuleEvents = {
   ota_progress: (event: OtaProgressEvent) => void
   display_event: (event: {body: string}) => void
   hebrew_notification_displayed: (event: HebrewNotificationDisplayedEvent) => void
+  teleprompter_status: (event: TeleprompterStatus & {type: "teleprompter_status"}) => void
+  navigation_update: (event: NavigationStatus & {type: "navigation_update"}) => void
 }
 
 export type GlassesConnectionState = "disconnected" | "connected" | "connecting"

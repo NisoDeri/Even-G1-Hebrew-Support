@@ -1,6 +1,13 @@
 import {NativeModule, requireNativeModule} from "expo"
 
-import {CoreModuleEvents, GlassesStatus, CoreStatus} from "./Core.types"
+import {
+  CoreModuleEvents,
+  GlassesStatus,
+  CoreStatus,
+  G1DebugInfo,
+  NavigationStatus,
+  TeleprompterStatus,
+} from "./Core.types"
 
 type GlassesListener = (changed: Partial<GlassesStatus>) => void
 type CoreListener = (changed: Partial<CoreStatus>) => void
@@ -177,6 +184,15 @@ declare class CoreModule extends NativeModule<CoreModuleEvents> {
   clearHebrewNotificationQueue(): Promise<void>
   isHebrewNotificationsActive(): Promise<boolean>
   containsHebrew(text: string): Promise<boolean>
+
+  // G1 debug / status (review phase 0)
+  getG1Debug(): Promise<G1DebugInfo>
+  clearG1Debug(): Promise<void>
+  sendG1RawCommand(hex: string, side: "L" | "R" | "both"): Promise<string>
+  getNavigationStatus(): Promise<NavigationStatus>
+  getTeleprompterStatus(): Promise<TeleprompterStatus>
+  deleteQuickNote(id: string): Promise<void>
+  previewDashboard(): Promise<void>
 
   // Helper methods for type-safe observable store access
   updateGlasses(values: Partial<GlassesStatus>): Promise<void>

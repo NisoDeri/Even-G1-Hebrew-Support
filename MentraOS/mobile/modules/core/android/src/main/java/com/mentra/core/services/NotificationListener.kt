@@ -110,6 +110,32 @@ class NotificationListener private constructor(private val context: Context) {
         val packageName = sbn.packageName
         Bridge.log("NOTIF: Received notification from $packageName (key: ${sbn.key})")
 
+        // Navigation apps (Google Maps, Waze) get their own path: they must bypass the
+        // "google"/"samsung" system-package filter (which silently dropped every Google Maps
+        // turn instruction), the global mirroring switch and the empty-text check, and they
+        // are not forwarded as phone notifications.
+        if (com.mentra.core.navigation.NavigationParser.isNavigationApp(packageName)) {
+            val navData = NotificationData(
+                packageName = packageName,
+                title = sbn.notification?.extras?.getCharSequence("android.title")?.toString() ?: "",
+                text = sbn.notification?.extras?.getCharSequence("android.text")?.toString() ?: "",
+                timestamp = sbn.postTime,
+                id = sbn.id,
+                tag = sbn.tag,
+                extras = sbn.notification?.extras,
+                isNavigation = true,
+                largeIcon = loadLargeIcon(sbn)
+            )
+            listeners.forEach { listener ->
+                try {
+                    listener.onNotificationReceived(navData)
+                } catch (e: Exception) {
+                    Bridge.log("NOTIF: nav listener error: ${e.message}")
+                }
+            }
+            return
+        }
+
         // Filter system packages
         if (isSystemPackageToBlock(packageName)) {
             Bridge.log("NOTIF: Blocking system package: $packageName")
@@ -133,7 +159,8 @@ class NotificationListener private constructor(private val context: Context) {
         // Extract notification data
         val notification = sbn.notification
         val extras = notification.extras
-        val title = extras.getString("android.title") ?: ""
+        // getString() returns null when the title is a SpannableString (common for WhatsApp).
+        val title = extras.getCharSequence("android.title")?.toString() ?: ""
         val textCharSequence = extras.getCharSequence("android.text")
         val text = textCharSequence?.toString() ?: ""
 
@@ -241,8 +268,29 @@ class NotificationListener private constructor(private val context: Context) {
             val timestamp: Long,
             val id: Int,
             val tag: String?,
-            val extras: android.os.Bundle? = null
+            val extras: android.os.Bundle? = null,
+            /** Turn-by-turn notification from a navigation app (not a message to mirror). */
+            val isNavigation: Boolean = false,
+            /** Large icon (Google Maps puts the maneuver arrow here). Only loaded for navigation. */
+            val largeIcon: android.graphics.Bitmap? = null
     )
+
+    private fun loadLargeIcon(sbn: StatusBarNotification): android.graphics.Bitmap? {
+        return try {
+            val icon = sbn.notification?.getLargeIcon() ?: return null
+            val drawable = icon.loadDrawable(context) ?: return null
+            val w = drawable.intrinsicWidth.takeIf { it > 0 } ?: 96
+            val h = drawable.intrinsicHeight.takeIf { it > 0 } ?: 96
+            val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bmp)
+            drawable.setBounds(0, 0, w, h)
+            drawable.draw(canvas)
+            bmp
+        } catch (e: Exception) {
+            Bridge.log("NOTIF: could not load large icon: ${e.message}")
+            null
+        }
+    }
 
     /** Get all installed apps with details */
     fun getInstalledApps(): List<Map<String, Any?>> {

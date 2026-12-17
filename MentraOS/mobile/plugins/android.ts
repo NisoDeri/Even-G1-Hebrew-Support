@@ -445,9 +445,13 @@ function withGradlePropertiesModifications(config: any) {
 
     // Get node path and add to org.gradle.jvmargs
     try {
-      const nodeExecutable = execSync("which node", {encoding: "utf-8"}).trim()
+      // Windows: `which node` returns a path with spaces ("/c/Program Files/nodejs") that
+      // breaks org.gradle.jvmargs ("Could not find or load main class Files.nodejs").
+      // Nothing in the Gradle build reads nodePath, so skip it there.
+      const isWindows = process.platform === "win32"
+      const nodeExecutable = isWindows ? "" : execSync("which node", {encoding: "utf-8"}).trim()
       // Get parent directory of bin (e.g., /path/to/node/bin/node -> /path/to/node)
-      const nodePath = path.dirname(nodeExecutable)
+      const nodePath = isWindows ? "" : path.dirname(nodeExecutable)
 
       // Find existing org.gradle.jvmargs property
       const jvmArgsIndex = props.findIndex((p) => p.type === "property" && p.key === "org.gradle.jvmargs")
@@ -459,7 +463,7 @@ function withGradlePropertiesModifications(config: any) {
           // Increase heap and metaspace to avoid OOM during release builds
           currentValue = currentValue.replace(/-Xmx\d+m/, "-Xmx8192m")
           currentValue = currentValue.replace(/-XX:MaxMetaspaceSize=\d+m/, "-XX:MaxMetaspaceSize=2048m")
-          if (!currentValue.includes("-Dorg.gradle.project.nodePath=")) {
+          if (nodePath && !currentValue.includes("-Dorg.gradle.project.nodePath=")) {
             currentValue = `${currentValue} -Dorg.gradle.project.nodePath=${nodePath}`
           }
           jvmArgsProp.value = currentValue
@@ -469,7 +473,9 @@ function withGradlePropertiesModifications(config: any) {
         props.push({
           type: "property",
           key: "org.gradle.jvmargs",
-          value: `-Xmx8192m -XX:MaxMetaspaceSize=2048m -Dorg.gradle.project.nodePath=${nodePath}`,
+          value: nodePath
+            ? `-Xmx8192m -XX:MaxMetaspaceSize=2048m -Dorg.gradle.project.nodePath=${nodePath}`
+            : "-Xmx8192m -XX:MaxMetaspaceSize=2048m",
         })
       }
     } catch (error) {

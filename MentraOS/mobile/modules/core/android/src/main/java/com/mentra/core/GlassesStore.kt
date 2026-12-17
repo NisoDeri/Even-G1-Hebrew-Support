@@ -86,6 +86,32 @@ object GlassesStore {
         store.set("core", "auth_token", "")
     }
 
+    /**
+     * Visible feedback for a display setting. G1: show the dashboard preview if it is enabled
+     * (identical frames are skipped by the arbiter, so slider drags cost no extra flash
+     * writes), otherwise a short native text card that the arbiter clears with 0x18.
+     */
+    private fun showSettingFeedback(text: String) {
+        val core = CoreManager.getInstance()
+        val sgc = core.sgc
+        if (sgc is com.mentra.core.sgcs.G1) {
+            val dashMgr = com.mentra.core.dashboard.DashboardManager.getInstance()
+            if (dashMgr.isFeatureActive) {
+                dashMgr.refreshNow()
+            } else {
+                val owner = com.mentra.core.display.DisplayArbiter.Owner.SYSTEM
+                com.mentra.core.display.DisplayArbiter.submit(owner, com.mentra.core.display.DisplayArbiter.Frame.Text(text))
+                com.mentra.core.hebrew.HebrewDisplayPipeline.scheduleRelease(owner, 1500L)
+            }
+        } else {
+            CoroutineScope(Dispatchers.Main).launch {
+                sgc?.sendTextWall(text)
+                delay(800)
+                sgc?.clearDisplay()
+            }
+        }
+    }
+
     fun get(category: String, key: String): Any? {
         return store.get(category, key)
     }
@@ -142,14 +168,7 @@ object GlassesStore {
                 val dashMgr = com.mentra.core.dashboard.DashboardManager.getInstance()
                 CoroutineScope(Dispatchers.Main).launch {
                     CoreManager.getInstance().sgc?.setBrightness(b, auto)
-                    if (dashMgr.isFeatureActive) {
-                        delay(300)
-                        dashMgr.refreshNow()
-                    } else {
-                        CoreManager.getInstance().sgc?.sendTextWall("Set brightness to $b%")
-                        delay(800)
-                        CoreManager.getInstance().sgc?.clearDisplay()
-                    }
+                    showSettingFeedback("Brightness $b%")
                 }
             }
             "core" to "auto_brightness" -> {
@@ -160,19 +179,7 @@ object GlassesStore {
                 CoroutineScope(Dispatchers.Main).launch {
                     CoreManager.getInstance().sgc?.setBrightness(b, auto)
                     if (autoBrightnessChanged) {
-                        if (dashMgr.isFeatureActive) {
-                            delay(300)
-                            dashMgr.refreshNow()
-                        } else {
-                            CoreManager.getInstance()
-                                    .sgc
-                                    ?.sendTextWall(
-                                            if (auto) "Enabled auto brightness"
-                                            else "Disabled auto brightness"
-                                    )
-                            delay(800)
-                            CoreManager.getInstance().sgc?.clearDisplay()
-                        }
+                        showSettingFeedback(if (auto) "Auto brightness on" else "Auto brightness off")
                     }
                 }
             }
@@ -185,9 +192,20 @@ object GlassesStore {
                     val dashMgr = com.mentra.core.dashboard.DashboardManager.getInstance()
                     if (dashMgr.isFeatureActive) {
                         delay(150)
-                        dashMgr.refreshNow()
+                        dashMgr.refreshNow() // our BMP's top padding follows dashboard_height
                     }
                 }
+            }
+            "core" to "navigation_enabled" -> {
+                (value as? Boolean)?.let { enabled ->
+                    val nav = com.mentra.core.navigation.NavigationManager.getInstance()
+                    val g1Connected = CoreManager.getInstance().sgc is com.mentra.core.sgcs.G1
+                    if (enabled && g1Connected) nav.activate(Bridge.getContext())
+                    if (!enabled) nav.deactivate()
+                }
+            }
+            "core" to "navigation_gps_trail" -> {
+                com.mentra.core.navigation.NavigationManager.getInstance().onGpsTrailSettingChanged()
             }
             "core" to "head_up_angle" -> {
                 (value as? Number)?.toInt()?.let { angle ->

@@ -8,7 +8,9 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
 import android.text.TextPaint
+import android.text.TextUtils
 import com.mentra.core.Bridge
 import com.mentra.core.utils.BitmapJavaUtils
 
@@ -48,6 +50,27 @@ class HebrewTextRenderer {
         fun renderText(text: String): ByteArray? {
             return HebrewTextRenderer().renderPlainText(text)
         }
+
+        // Medium weight survives 1-bit thresholding better than Regular (review section 7).
+        private val FACE_REGULAR: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        private val FACE_BOLD: Typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+
+        /**
+         * Paint for 1-bit output: no anti-aliasing, no subpixel positioning, pure black.
+         * Anti-aliased grey edges were thresholded at 128 afterwards, which broke thin
+         * strokes of letters like ו / י / ׳.
+         */
+        @JvmStatic
+        fun crispTextPaint(size: Float, bold: Boolean): TextPaint {
+            return TextPaint().apply {
+                isAntiAlias = false
+                isSubpixelText = false
+                isLinearText = false
+                color = Color.BLACK
+                textSize = size
+                typeface = if (bold) FACE_BOLD else FACE_REGULAR
+            }
+        }
     }
 
     /**
@@ -68,8 +91,7 @@ class HebrewTextRenderer {
         totalPages: Int = 1
     ): ByteArray? {
         return try {
-            var bitmap = renderToBitmap(appName, title, body, pageIndex, totalPages)
-            bitmap = applyDepthScale(bitmap)
+            val bitmap = renderToBitmap(appName, title, body, pageIndex, totalPages)
             BitmapJavaUtils.convertBitmapTo1BitBmpBytes(bitmap, false)
         } catch (e: Exception) {
             Bridge.log("HebrewRenderer: Error rendering notification: ${e.message}")
@@ -128,9 +150,8 @@ class HebrewTextRenderer {
 
             // Header row: app name on left (offset by icon), count badge on right
             val headerPaint = createTextPaint(APP_FONT_SIZE, bold = true)
-            headerPaint.color = Color.DKGRAY
             val appNameX = if (packageName.isNotBlank()) PADDING_H + iconSize + 4f else PADDING_H.toFloat()
-            canvas.drawText(appName, appNameX, yOffset + APP_FONT_SIZE, headerPaint)
+            drawSingleLine(canvas, appName, headerPaint, appNameX, yOffset, (DISPLAY_WIDTH / 2).toFloat())
 
             if (unreadCount > 0) {
                 val badgePaint = createTextPaint(APP_FONT_SIZE, bold = true)
@@ -141,7 +162,6 @@ class HebrewTextRenderer {
 
             if (totalPages > 1) {
                 val pagePaint = createTextPaint(APP_FONT_SIZE - 2, bold = false)
-                pagePaint.color = Color.DKGRAY
                 val pageText = "${pageIndex + 1}/$totalPages"
                 val pageWidth = pagePaint.measureText(pageText)
                 val pageX = if (unreadCount > 0) DISPLAY_WIDTH - PADDING_H - 60f - pageWidth else DISPLAY_WIDTH - PADDING_H - pageWidth
@@ -151,7 +171,7 @@ class HebrewTextRenderer {
             yOffset += APP_FONT_SIZE + 4f
 
             // Separator line
-            val linePaint = Paint().apply { color = Color.DKGRAY; strokeWidth = 1f }
+            val linePaint = Paint().apply { color = Color.BLACK; strokeWidth = 1f; isAntiAlias = false }
             canvas.drawLine(PADDING_H.toFloat(), yOffset, (DISPLAY_WIDTH - PADDING_H).toFloat(), yOffset, linePaint)
             yOffset += 4f
 
@@ -194,8 +214,7 @@ class HebrewTextRenderer {
                 }
             }
 
-            val scaled = applyDepthScale(bitmap)
-            BitmapJavaUtils.convertBitmapTo1BitBmpBytes(scaled, false)
+            BitmapJavaUtils.convertBitmapTo1BitBmpBytes(bitmap, false)
         } catch (e: Exception) {
             Bridge.log("HebrewRenderer: Error rendering V2 notification: ${e.message}")
             null
@@ -208,7 +227,7 @@ class HebrewTextRenderer {
      */
     fun renderPlainText(text: String, fontSize: Float = BODY_FONT_SIZE): ByteArray? {
         return try {
-            var bitmap = Bitmap.createBitmap(DISPLAY_WIDTH, DISPLAY_HEIGHT, Bitmap.Config.ARGB_8888)
+            val bitmap = Bitmap.createBitmap(DISPLAY_WIDTH, DISPLAY_HEIGHT, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
             canvas.drawColor(Color.WHITE)
 
@@ -222,7 +241,6 @@ class HebrewTextRenderer {
             layout.draw(canvas)
             canvas.restore()
 
-            bitmap = applyDepthScale(bitmap)
             BitmapJavaUtils.convertBitmapTo1BitBmpBytes(bitmap, false)
         } catch (e: Exception) {
             Bridge.log("HebrewRenderer: Error rendering plain text: ${e.message}")
@@ -246,9 +264,8 @@ class HebrewTextRenderer {
 
         // App name + page indicator (small, top line)
         val appPaint = createTextPaint(APP_FONT_SIZE, bold = false)
-        appPaint.color = Color.DKGRAY
         val appText = if (totalPages > 1) "$appName  (${pageIndex + 1}/$totalPages)" else appName
-        canvas.drawText(appText, PADDING_H.toFloat(), yOffset + APP_FONT_SIZE, appPaint)
+        drawSingleLine(canvas, appText, appPaint, PADDING_H.toFloat(), yOffset, (DISPLAY_WIDTH - 2 * PADDING_H).toFloat())
         yOffset += APP_FONT_SIZE + 4
 
         // Title (bold)
@@ -297,10 +314,11 @@ class HebrewTextRenderer {
      * Icons are drawn as simple Canvas shapes (no bitmaps) for 1-bit display compatibility.
      */
     private fun drawAppIcon(canvas: Canvas, packageName: String, x: Float, y: Float, size: Float) {
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val p = Paint().apply {
             color = Color.BLACK
             style = Paint.Style.STROKE
             strokeWidth = 1.5f
+            isAntiAlias = false
         }
 
         val lowerPkg = packageName.lowercase()
@@ -330,7 +348,7 @@ class HebrewTextRenderer {
             "facebook" in lowerPkg || "messenger" in lowerPkg -> {
                 // f in a rounded square
                 canvas.drawRoundRect(x + 1, y + 1, x + size - 1, y + size - 1, 3f, 3f, p)
-                val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                val textP = Paint().apply {
                     color = Color.BLACK
                     textSize = size * 0.65f
                     typeface = Typeface.DEFAULT_BOLD
@@ -366,7 +384,7 @@ class HebrewTextRenderer {
             }
             "slack" in lowerPkg -> {
                 // Hash symbol
-                val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                val textP = Paint().apply {
                     color = Color.BLACK
                     textSize = size * 0.7f
                     typeface = Typeface.DEFAULT_BOLD
@@ -377,7 +395,7 @@ class HebrewTextRenderer {
             "teams" in lowerPkg -> {
                 // T in square
                 canvas.drawRoundRect(x + 1, y + 1, x + size - 1, y + size - 1, 2f, 2f, p)
-                val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                val textP = Paint().apply {
                     color = Color.BLACK
                     textSize = size * 0.6f
                     typeface = Typeface.DEFAULT_BOLD
@@ -410,43 +428,39 @@ class HebrewTextRenderer {
         return layout.lineCount
     }
 
-    private fun createTextPaint(size: Float, bold: Boolean): TextPaint {
-        return TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.BLACK
-            textSize = size
-            typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-        }
-    }
+    private fun createTextPaint(size: Float, bold: Boolean): TextPaint = crispTextPaint(size, bold)
 
+    /**
+     * Paragraph direction defaults to RTL when the first strong character is not LTR, so a
+     * Hebrew message starting with a number, emoji or English word keeps RTL layout and
+     * punctuation lands on the correct side. ALIGN_NORMAL then follows the paragraph.
+     */
     private fun buildStaticLayout(text: String, paint: TextPaint, width: Int): StaticLayout {
+        val heuristic = if (containsHebrew(text)) TextDirectionHeuristics.FIRSTSTRONG_RTL
+                        else TextDirectionHeuristics.FIRSTSTRONG_LTR
         return StaticLayout.Builder
             .obtain(text, 0, text.length, paint, width)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setTextDirection(heuristic)
             .setLineSpacing(0f, LINE_SPACING_MULT)
             .setIncludePad(false)
             .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY)
             .build()
     }
 
-    private fun applyDepthScale(source: Bitmap): Bitmap {
-        val depth = (com.mentra.core.GlassesStore.get("core", "dashboard_depth") as? Number)?.toInt() ?: 5
-        // Inverted: close(1)=smaller, far(9)=full size
-        val scale = (0.72f + (depth - 1) * 0.035f).coerceIn(0.72f, 1.0f)
-        if (scale >= 0.99f) return source
-
-        val output = Bitmap.createBitmap(DISPLAY_WIDTH, DISPLAY_HEIGHT, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(output)
-        canvas.drawColor(Color.WHITE)
-
-        val scaledW = (DISPLAY_WIDTH * scale).toInt()
-        val scaledH = (DISPLAY_HEIGHT * scale).toInt()
-        val offsetX = (DISPLAY_WIDTH - scaledW) / 2
-        val offsetY = ((DISPLAY_HEIGHT - scaledH) * 0.35f).toInt()
-
-        val srcRect = Rect(0, 0, source.width, source.height)
-        val dstRect = Rect(offsetX, offsetY, offsetX + scaledW, offsetY + scaledH)
-        canvas.drawBitmap(source, srcRect, dstRect, Paint(Paint.FILTER_BITMAP_FLAG))
-
-        return output
+    /** One line of (possibly Hebrew) text at (x, top), ellipsized to maxWidth. */
+    private fun drawSingleLine(canvas: Canvas, text: String, paint: TextPaint, x: Float, top: Float, maxWidth: Float) {
+        val fitted = TextUtils.ellipsize(text, paint, maxWidth, TextUtils.TruncateAt.END).toString()
+        val layout = StaticLayout.Builder.obtain(fitted, 0, fitted.length, paint, maxWidth.toInt().coerceAtLeast(1))
+            .setTextDirection(if (containsHebrew(fitted)) TextDirectionHeuristics.FIRSTSTRONG_RTL else TextDirectionHeuristics.FIRSTSTRONG_LTR)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setMaxLines(1)
+            .setIncludePad(false)
+            .build()
+        canvas.save()
+        canvas.translate(x, top)
+        layout.draw(canvas)
+        canvas.restore()
     }
+
 }

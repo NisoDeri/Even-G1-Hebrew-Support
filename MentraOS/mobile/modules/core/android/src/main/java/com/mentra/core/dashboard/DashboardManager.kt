@@ -2,21 +2,35 @@ package com.mentra.core.dashboard
 
 import android.content.Context
 import com.mentra.core.Bridge
-import com.mentra.core.CoreManager
 import com.mentra.core.GlassesStore
-import com.mentra.core.sgcs.G1
+import com.mentra.core.display.DisplayArbiter
+import com.mentra.core.display.DisplayArbiter.Owner
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
-class DashboardManager private constructor() {
+/**
+ * The BMP dashboard shown on head-up.
+ *
+ * Phase 2 rules (review bugs 4 and 5):
+ *  - It is the lowest-priority display owner. The arbiter grants it the screen on head-up when
+ *    nobody else owns it, and takes it away on head-down or double tap.
+ *  - The periodic refresh and widget auto-cycle only draw while the dashboard owns the screen
+ *    with the head up. Idle with head down = zero BMP (flash) writes.
+ *  - Network data (weather, stocks, news, health) is fetched on its own thread into caches;
+ *    rendering only reads the caches, so head-up shows within one BMP transfer.
+ */
+class DashboardManager private constructor() : DisplayArbiter.Client {
 
     companion object {
         private const val TAG = "DashboardMgr"
         private const val DEFAULT_REFRESH_SECONDS = 30L
         private const val DEFAULT_CYCLE_SECONDS = 15L
         private const val NEWS_CYCLE_SECONDS = 30L
+        private const val REMOTE_FETCH_MINUTES = 5L
+        private const val PREVIEW_MS = 6000L
 
         @Volatile
         private var instance: DashboardManager? = null
@@ -30,15 +44,23 @@ class DashboardManager private constructor() {
     }
 
     private val renderer = DashboardRenderer()
-    private var dataProvider: DashboardDataProvider? = null
-    private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
+    @Volatile private var dataProvider: DashboardDataProvider? = null
+    private val scheduler: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "DashRender") }
+    private val fetcher = Executors.newSingleThreadExecutor { r -> Thread(r, "DashFetch") }
+    private val fetchInFlight = AtomicBoolean(false)
     private var refreshTask: ScheduledFuture<*>? = null
     private var autoCycleTask: ScheduledFuture<*>? = null
-    private var isActive = false
-    var isCurrentlyDisplaying = false
-        private set
+    private var fetchTask: ScheduledFuture<*>? = null
+    private var previewRelease: ScheduledFuture<*>? = null
+    @Volatile private var isActive = false
+    private var cycleCounter = 0
 
     val isFeatureActive: Boolean get() = isActive
+
+    /** True while the dashboard owns the glasses display. */
+    val isCurrentlyDisplaying: Boolean
+        get() = isActive && DisplayArbiter.isTop(Owner.DASHBOARD)
 
     fun activate(context: Context) {
         if (isActive) return
@@ -49,9 +71,10 @@ class DashboardManager private constructor() {
             Bridge.log("$TAG: Cleared stale screen_disabled flag")
         }
         dataProvider = DashboardDataProvider(context)
+        DisplayArbiter.setDashboardClient(this)
         startPeriodicRefresh()
         startAutoCycle()
-        refreshAndDisplay()
+        fetchTask = scheduler.scheduleAtFixedRate({ fetchAsync(redraw = true) }, 0, REMOTE_FETCH_MINUTES, TimeUnit.MINUTES)
         Bridge.log("$TAG: Dashboard activated")
     }
 
@@ -60,75 +83,115 @@ class DashboardManager private constructor() {
         isActive = false
         stopPeriodicRefresh()
         stopAutoCycle()
-        isCurrentlyDisplaying = false
+        fetchTask?.cancel(false)
+        fetchTask = null
+        DisplayArbiter.setDashboardClient(null)
         Bridge.log("$TAG: Dashboard deactivated")
     }
 
-    fun onHeadUp() {
-        if (!isActive) return
-        refreshAndDisplay()
+    // ------------------------------------------------------------------ arbiter client
+
+    override fun onGranted() {
+        render()
+        fetchAsync(redraw = true)
     }
 
-    fun onHeadDown() {
-        if (isCurrentlyDisplaying) {
-            val sgc = CoreManager.getInstance().sgc
-            if (sgc is G1) sgc.clearBmpDisplay() else sgc?.clearDisplay()
+    override fun onInput(input: DisplayArbiter.Input): Boolean {
+        if (!isActive) return false
+        val provider = dataProvider ?: return false
+        return when (input) {
+            DisplayArbiter.Input.TAP_RIGHT -> {
+                provider.cycleWidgetForward()
+                restartAutoCycle()
+                render()
+                true
+            }
+            DisplayArbiter.Input.TAP_LEFT -> {
+                if (provider.getActiveWidgetType() == WidgetType.NEWS) provider.cycleNewsItem()
+                else provider.cycleWidgetBackward()
+                restartAutoCycle()
+                render()
+                true
+            }
+            DisplayArbiter.Input.DOUBLE_TAP -> {
+                DisplayArbiter.release(Owner.DASHBOARD)
+                true
+            }
+            DisplayArbiter.Input.HEAD_UP -> {
+                render()
+                true
+            }
+            DisplayArbiter.Input.HEAD_DOWN -> false
         }
-        isCurrentlyDisplaying = false
     }
 
-    fun onRightTap() {
-        if (!isActive || !isCurrentlyDisplaying) return
-        dataProvider?.cycleWidgetForward()
-        restartAutoCycle()
-        refreshAndDisplay()
-    }
+    // ------------------------------------------------------------------ public API (CoreManager / JS)
 
-    fun onLeftTap() {
-        if (!isActive || !isCurrentlyDisplaying) return
-        val currentType = dataProvider?.getActiveWidgetType()
-        if (currentType == WidgetType.NEWS) {
-            dataProvider?.cycleNewsItem()
-        } else {
-            dataProvider?.cycleWidgetBackward()
-        }
-        restartAutoCycle()
-        refreshAndDisplay()
-    }
+    fun onHeadUp() = DisplayArbiter.onHeadUp()
+    fun onHeadDown() = DisplayArbiter.onHeadDown()
+    fun onRightTap() = DisplayArbiter.onInput(DisplayArbiter.Input.TAP_RIGHT)
+    fun onLeftTap() = DisplayArbiter.onInput(DisplayArbiter.Input.TAP_LEFT)
+    fun onDoubleTap() = DisplayArbiter.onInput(DisplayArbiter.Input.DOUBLE_TAP)
 
-    fun onDoubleTap() {
-        if (isCurrentlyDisplaying) {
-            val sgc = CoreManager.getInstance().sgc
-            if (sgc is G1) sgc.clearBmpDisplay() else sgc?.clearDisplay()
-        }
-        isCurrentlyDisplaying = false
-    }
+    fun refreshNow() = refreshAndDisplay()
 
-    fun refreshNow() {
-        refreshAndDisplay()
-    }
-
+    /**
+     * Explicit refresh (phone button, settings change). Redraws if the dashboard owns the screen;
+     * if nobody owns it, shows a short preview so setting changes are visible on the glasses.
+     */
     fun refreshAndDisplay() {
+        if (!isActive) return
+        when (DisplayArbiter.currentOwner()) {
+            Owner.DASHBOARD -> render()
+            null -> preview()
+            else -> Unit // another feature owns the screen; it will be visible after it releases
+        }
+    }
+
+    /** Show the dashboard for a few seconds even with the head down (settings preview). */
+    fun preview(durationMs: Long = PREVIEW_MS) {
+        if (!isActive) return
+        DisplayArbiter.claim(Owner.DASHBOARD, this)
+        render()
+        previewRelease?.cancel(false)
+        previewRelease = scheduler.schedule({
+            if (!DisplayArbiter.headUp) DisplayArbiter.release(Owner.DASHBOARD)
+        }, durationMs, TimeUnit.MILLISECONDS)
+    }
+
+    private fun render() {
         if (!isActive) return
         scheduler.execute {
             try {
-                val data = dataProvider?.collectData() ?: return@execute
-                val bmpData = renderer.render(data) ?: return@execute
-                sendToG1(bmpData)
-                isCurrentlyDisplaying = true
+                if (!DisplayArbiter.isTop(Owner.DASHBOARD)) return@execute
+                val data = dataProvider?.collect() ?: return@execute
+                val bmp = renderer.render(data) ?: return@execute
+                DisplayArbiter.submitBitmap(Owner.DASHBOARD, bmp, "dashboard")
             } catch (e: Exception) {
-                Bridge.log("$TAG: Error: ${e.message}")
+                Bridge.log("$TAG: render error: ${e.message}")
             }
         }
     }
 
+    private fun fetchAsync(redraw: Boolean) {
+        if (!isActive || !fetchInFlight.compareAndSet(false, true)) return
+        fetcher.execute {
+            try {
+                dataProvider?.fetchRemote()
+                if (redraw && DisplayArbiter.isTop(Owner.DASHBOARD)) render() // dedup skips if unchanged
+            } catch (e: Exception) {
+                Bridge.log("$TAG: fetch error: ${e.message}")
+            } finally {
+                fetchInFlight.set(false)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ settings passthrough
+
     fun setAutoCycle(enabled: Boolean) {
         GlassesStore.apply("core", "dashboard_auto_cycle", enabled)
-        if (enabled) {
-            startAutoCycle()
-        } else {
-            stopAutoCycle()
-        }
+        if (enabled) startAutoCycle() else stopAutoCycle()
         Bridge.log("$TAG: Auto-cycle set to $enabled")
     }
 
@@ -138,12 +201,14 @@ class DashboardManager private constructor() {
 
     fun configureStockTickers(tickers: List<String>) {
         GlassesStore.apply("core", "dashboard_stock_tickers", tickers)
+        fetchAsync(redraw = true)
     }
 
     fun configureWeather(lat: Double, lon: Double, cityName: String) {
         GlassesStore.apply("core", "dashboard_weather_lat", lat)
         GlassesStore.apply("core", "dashboard_weather_lon", lon)
         GlassesStore.apply("core", "dashboard_weather_city", cityName)
+        fetchAsync(redraw = true)
     }
 
     fun setFinnhubApiKey(key: String) {
@@ -162,13 +227,16 @@ class DashboardManager private constructor() {
         }
     }
 
+    // ------------------------------------------------------------------ timers
+
+    private fun ownsScreenWithHeadUp(): Boolean =
+        isActive && DisplayArbiter.headUp && DisplayArbiter.isTop(Owner.DASHBOARD)
+
     private fun startPeriodicRefresh() {
         val interval = getRefreshInterval()
         refreshTask = scheduler.scheduleAtFixedRate(
-            { if (isActive) refreshAndDisplay() },
-            interval,
-            interval,
-            TimeUnit.SECONDS
+            { if (ownsScreenWithHeadUp()) render() },
+            interval, interval, TimeUnit.SECONDS
         )
     }
 
@@ -184,22 +252,21 @@ class DashboardManager private constructor() {
         val intervalSec = DEFAULT_CYCLE_SECONDS
         autoCycleTask = scheduler.scheduleAtFixedRate({
             try {
-                if (isActive && isCurrentlyDisplaying) {
-                    val currentType = dataProvider?.getActiveWidgetType()
-                    if (currentType == WidgetType.NEWS) {
+                if (ownsScreenWithHeadUp()) {
+                    val provider = dataProvider ?: return@scheduleAtFixedRate
+                    if (provider.getActiveWidgetType() == WidgetType.NEWS) {
                         cycleCounter++
                         if (cycleCounter >= (NEWS_CYCLE_SECONDS / intervalSec).toInt()) {
                             cycleCounter = 0
-                            dataProvider?.cycleWidgetForward()
+                            provider.cycleWidgetForward()
                         } else {
-                            // Cycle news items within the widget
-                            dataProvider?.cycleNewsItem()
+                            provider.cycleNewsItem()
                         }
                     } else {
                         cycleCounter = 0
-                        dataProvider?.cycleWidgetForward()
+                        provider.cycleWidgetForward()
                     }
-                    refreshAndDisplay()
+                    render()
                 }
             } catch (e: Exception) {
                 Bridge.log("$TAG: Auto-cycle error: ${e.message}")
@@ -207,14 +274,10 @@ class DashboardManager private constructor() {
         }, intervalSec, intervalSec, TimeUnit.SECONDS)
     }
 
-    private var cycleCounter = 0
-
     private fun restartAutoCycle() {
         cycleCounter = 0
         val enabled = (GlassesStore.get("core", "dashboard_auto_cycle") as? Boolean) ?: true
-        if (enabled) {
-            startAutoCycle()
-        }
+        if (enabled) startAutoCycle()
     }
 
     private fun stopAutoCycle() {
@@ -224,16 +287,6 @@ class DashboardManager private constructor() {
 
     private fun getRefreshInterval(): Long {
         val stored = (GlassesStore.get("core", "dashboard_refresh_seconds") as? Number)?.toLong()
-        return stored ?: DEFAULT_REFRESH_SECONDS
-    }
-
-    private fun sendToG1(bmpData: ByteArray) {
-        val sgc = CoreManager.getInstance().sgc
-        if (sgc is G1) {
-            sgc.displayBitmapImage(bmpData)
-            Bridge.emitBitmapToMirror(bmpData, "dashboard")
-        } else {
-            Bridge.log("$TAG: SGC is not G1")
-        }
+        return (stored ?: DEFAULT_REFRESH_SECONDS).coerceAtLeast(10L)
     }
 }
