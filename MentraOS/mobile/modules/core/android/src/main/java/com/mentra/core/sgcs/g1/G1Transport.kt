@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothStatusCodes
 import android.os.Build
 import com.mentra.core.Bridge
+import com.mentra.core.GlassesStore
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -71,6 +72,14 @@ class G1Transport(private val link: Link) {
         private val BMP_END = byteArrayOf(0x20, 0x0D, 0x0E)
         private const val ACK_OK = 0xC9
         private const val BMP_ACK_TIMEOUT_MS = 3000L
+        /**
+         * Wait between the "20 C9" end reply and the 0x16 CRC. The glasses reply to 0x20 before
+         * their storage thread has written the last 4 KB blocks (and the final partial block is
+         * only written after the end marker); 0x16 is compared against the CRC of what has been
+         * committed so far, so an early 0x16 gets CA. Measured 2026-12-17 with frames that change
+         * all three sectors: 1500 ms = 0/10, 2000 ms = 58/58; +50% margin (FIRMWARE_FACTS.md §3).
+         */
+        const val BMP_CRC_WAIT_MS = 3000L
 
         @JvmStatic
         fun buildBmpChunks(image: ByteArray): List<ByteArray> {
@@ -198,7 +207,23 @@ class G1Transport(private val link: Link) {
      */
     fun onNotify(side: Side, data: ByteArray) {
         if (data.isEmpty()) return
+        if ((data[0].toInt() and 0xFF) == 0x15) noteChunkReply(side, data)
         pending.remove(key(side, data[0]))?.complete(data)
+    }
+
+    // Replies to 0x15 chunks during the current transfer (diagnostics: a CA here means the
+    // firmware rejected a chunk index, firmware fact F3).
+    private val chunkReplies = ConcurrentHashMap<Side, MutableList<String>>()
+
+    private fun noteChunkReply(side: Side, data: ByteArray) {
+        val list = chunkReplies.getOrPut(side) { java.util.Collections.synchronizedList(ArrayList()) }
+        if (list.size < 64) list.add(G1Debug.hex(data, 4))
+    }
+
+    private fun chunkReplySummary(): String = Side.values().joinToString(", ") { side ->
+        val list = chunkReplies[side]?.toList().orEmpty()
+        val bad = list.count { !it.startsWith("15 C9") }
+        "${side.label} chunk replies ${list.size} (not C9: $bad${if (bad > 0) ", first " + list.first { !it.startsWith("15 C9") } else ""})"
     }
 
     fun onDisconnected() {
@@ -247,7 +272,7 @@ class G1Transport(private val link: Link) {
             val elapsed = System.currentTimeMillis() - start
             G1Debug.bmpTransferDone(error == null, elapsed, error)
             if (error == null) {
-                Bridge.log("$TAG: BMP ok in ${elapsed}ms (${left.size} bytes)")
+                Bridge.log("$TAG: BMP ok in ${elapsed}ms (${left.size} bytes; $lastTiming)")
             } else {
                 Bridge.log("$TAG: BMP FAILED after retry: $error")
             }
@@ -255,10 +280,24 @@ class G1Transport(private val link: Link) {
         }
     }
 
+    // Pacing experiments for the intermittent CRC rejections seen on the glasses (2026-12-17,
+    // docs/FIRMWARE_FACTS.md section 3). Read per transfer from the G1 Debug screen settings.
+    private fun tuning(key: String, default: Long): Long =
+        ((GlassesStore.get("core", key) as? Number)?.toLong() ?: default).coerceIn(0, 2000)
+
+    /** Phase timing of the last transfer attempt, for the logs and the debug screen. */
+    @Volatile var lastTiming: String = ""
+        private set
+
     /** One transfer attempt. Returns null on success or an error description. */
     private fun transferOnce(images: Map<Side, ByteArray>): String? {
+        chunkReplies.clear()
+        val chunkDelay = tuning("g1_bmp_chunk_delay_ms", BMP_CHUNK_DELAY_MS)
+        val crcWait = tuning("g1_bmp_crc_wait_ms", BMP_CRC_WAIT_MS)
+        val chunkAck = (GlassesStore.get("core", "g1_bmp_chunk_ack") as? Boolean) ?: false
+        val t0 = System.currentTimeMillis()
         val batches = Side.values().associateWith { side ->
-            Batch(buildBmpChunks(images.getValue(side)).map { Op(it, true, BMP_CHUNK_DELAY_MS) }, true)
+            Batch(buildBmpChunks(images.getValue(side)).map { Op(it, !chunkAck, chunkDelay) }, true)
         }
         Side.values().forEach { writers.getValue(it).submit(batches.getValue(it)) }
         for (side in Side.values()) {
@@ -269,6 +308,8 @@ class G1Transport(private val link: Link) {
             }
             if (!ok) return "chunk write failed on ${side.label}"
         }
+        val tChunks = System.currentTimeMillis() - t0
+        lastTiming = "chunks ${tChunks}ms (delay $chunkDelay, ack $chunkAck)"
 
         var endReplies = requestBoth(BMP_END, BMP_ACK_TIMEOUT_MS)
         if (endReplies.values.any { it == null }) {
@@ -284,17 +325,34 @@ class G1Transport(private val link: Link) {
             }
         }
 
-        val crcReplies = if (images.getValue(Side.LEFT).contentEquals(images.getValue(Side.RIGHT))) {
-            requestBoth(buildCrcPacket(images.getValue(Side.LEFT)), BMP_ACK_TIMEOUT_MS)
-        } else {
-            Side.values().associateWith { request(it, buildCrcPacket(images.getValue(it)), BMP_ACK_TIMEOUT_MS) }
-        }
-        for ((side, reply) in crcReplies) {
-            if (reply == null) return "no reply to 0x16 on ${side.label}"
-            // Reply echoes the CRC: 16 c1 c2 c3 c4 <status>
-            if (reply.size > 5 && (reply[5].toInt() and 0xFF) != ACK_OK) {
-                return "CRC rejected on ${side.label}: ${G1Debug.hex(reply)}"
+        val tEnd = System.currentTimeMillis() - t0
+        if (crcWait > 0) {
+            try {
+                Thread.sleep(crcWait)
+            } catch (_: InterruptedException) {
             }
+        }
+        val tCrcStart = System.currentTimeMillis() - t0
+        val crcPackets = images.mapValues { buildCrcPacket(it.value) }
+        val crcReplies = if (images.getValue(Side.LEFT).contentEquals(images.getValue(Side.RIGHT))) {
+            requestBoth(crcPackets.getValue(Side.LEFT), BMP_ACK_TIMEOUT_MS)
+        } else {
+            Side.values().associateWith { request(it, crcPackets.getValue(it), BMP_ACK_TIMEOUT_MS) }
+        }
+        lastTiming = "chunks ${tChunks}ms, end@${tEnd}ms, crc@${tCrcStart}ms, done@${System.currentTimeMillis() - t0}ms " +
+            "(delay $chunkDelay, wait $crcWait, ack $chunkAck)"
+        // Reply: 16 c1 c2 c3 c4 <status>. Check both lenses and report both, with what we sent.
+        val bad = crcReplies.filter { (_, reply) ->
+            reply == null || (reply.size > 5 && (reply[5].toInt() and 0xFF) != ACK_OK)
+        }
+        if (bad.isNotEmpty()) {
+            val detail = Side.values().joinToString("; ") { side ->
+                val reply = crcReplies[side]
+                "${side.label} sent ${G1Debug.hex(crcPackets.getValue(side))} got ${reply?.let { G1Debug.hex(it, 6) } ?: "no reply"}"
+            }
+            val img = images.getValue(Side.LEFT)
+            return "CRC rejected on ${bad.keys.joinToString("+") { it.label }}: $detail; " +
+                "image ${img.size} bytes; ${chunkReplySummary()}; $lastTiming"
         }
         return null
     }
@@ -304,8 +362,11 @@ class G1Transport(private val link: Link) {
      * 0x16 resets the write offset / base address / last CRC (F4). Replies are ignored.
      */
     private fun resetBmpState() {
-        requestBoth(BMP_END, 600)
-        requestBoth(byteArrayOf(0x16, 0, 0, 0, 0), 600)
+        val end = requestBoth(BMP_END, 600)
+        val crc = requestBoth(byteArrayOf(0x16, 0, 0, 0, 0), 600)
+        Bridge.log("$TAG: BMP reset replies: " + Side.values().joinToString("; ") { s ->
+            "${s.label} 20->${end[s]?.let { G1Debug.hex(it, 4) } ?: "none"} 16->${crc[s]?.let { G1Debug.hex(it, 6) } ?: "none"}"
+        })
         try {
             Thread.sleep(100)
         } catch (_: InterruptedException) {

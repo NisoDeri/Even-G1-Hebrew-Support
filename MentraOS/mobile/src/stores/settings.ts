@@ -560,6 +560,29 @@ export const SETTINGS: Record<string, Setting> = {
     saveOnServer: false,
     persist: true,
   },
+  // BMP pacing experiments (G1Transport reads these per transfer)
+  g1_bmp_chunk_delay_ms: {
+    key: "g1_bmp_chunk_delay_ms",
+    defaultValue: () => 5,
+    writable: true,
+    saveOnServer: false,
+    persist: true,
+  },
+  // Wait between "20 C9" and the 0x16 CRC; see G1Transport.BMP_CRC_WAIT_MS (docs/FIRMWARE_FACTS.md §3)
+  g1_bmp_crc_wait_ms: {
+    key: "g1_bmp_crc_wait_ms",
+    defaultValue: () => 3000,
+    writable: true,
+    saveOnServer: false,
+    persist: true,
+  },
+  g1_bmp_chunk_ack: {
+    key: "g1_bmp_chunk_ack",
+    defaultValue: () => false,
+    writable: true,
+    saveOnServer: false,
+    persist: true,
+  },
   // AI Assistant
   ai_enabled: {
     key: "ai_enabled",
@@ -698,6 +721,9 @@ const CORE_SETTINGS_KEYS: string[] = [
   SETTINGS.g1_raw_log.key,
   SETTINGS.nav_sample_log.key,
   SETTINGS.g1_depth_disparity.key,
+  SETTINGS.g1_bmp_chunk_delay_ms.key,
+  SETTINGS.g1_bmp_crc_wait_ms.key,
+  SETTINGS.g1_bmp_chunk_ack.key,
   // AI Assistant:
   SETTINGS.ai_enabled.key,
   SETTINGS.ai_provider.key,

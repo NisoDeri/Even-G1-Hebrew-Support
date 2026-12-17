@@ -56,6 +56,32 @@ function ToggleRow({label, sub, value, onChange}: {label: string; sub: string; v
   )
 }
 
+function ChoiceRow<T extends number | boolean>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string
+  options: {label: string; value: T}[]
+  value: T
+  onChange: (v: T) => void
+}) {
+  return (
+    <View style={{flexDirection: "row", alignItems: "center", paddingVertical: 4, gap: 6}}>
+      <Text style={{color: "#888", fontSize: 12, width: 92}}>{label}</Text>
+      {options.map((o) => (
+        <TouchableOpacity
+          key={String(o.value)}
+          onPress={() => onChange(o.value)}
+          style={{backgroundColor: value === o.value ? "#3A3820" : "#3A3A3C", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6}}>
+          <Text style={{color: value === o.value ? "#FEF991" : "#E8E8E8", fontSize: 12}}>{o.label}</Text>
+        </TouchableOpacity>
+      ))}
+    </View>
+  )
+}
+
 export default function G1DebugScreen() {
   const {goBack} = useNavigationHistory()
   const [info, setInfo] = useState<Debug | null>(null)
@@ -66,6 +92,9 @@ export default function G1DebugScreen() {
   const [rawLog, setRawLog] = useSetting<boolean>(SETTINGS.g1_raw_log.key)
   const [navSamples, setNavSamples] = useSetting<boolean>(SETTINGS.nav_sample_log.key)
   const [disparity, setDisparity] = useSetting<boolean>(SETTINGS.g1_depth_disparity.key)
+  const [chunkDelay, setChunkDelay] = useSetting<number>(SETTINGS.g1_bmp_chunk_delay_ms.key)
+  const [crcWait, setCrcWait] = useSetting<number>(SETTINGS.g1_bmp_crc_wait_ms.key)
+  const [chunkAck, setChunkAck] = useSetting<boolean>(SETTINGS.g1_bmp_chunk_ack.key)
   const timer = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const refresh = useCallback(async () => {
@@ -133,6 +162,28 @@ export default function G1DebugScreen() {
           <Stat label="Recoveries" value={info?.stress?.recoveries ?? 0} />
           <Stat label="Avg / max transfer" value={`${info?.stress?.avgMs ?? 0} / ${info?.stress?.maxMs ?? 0} ms`} />
           {!!info?.stress?.lastError && <Text style={{color: "#FF8A8A", fontSize: 11}}>{info.stress.lastError}</Text>}
+          <Text style={{color: "#888", fontSize: 12, marginTop: 8}}>Pacing (applies to every BMP transfer)</Text>
+          <ChoiceRow
+            label="Chunk delay"
+            options={[0, 5, 15, 30].map((v) => ({label: `${v} ms`, value: v}))}
+            value={Number(chunkDelay ?? 5)}
+            onChange={(v) => setChunkDelay(v)}
+          />
+          <ChoiceRow
+            label="Wait before CRC"
+            options={[0, 1000, 1500, 2000, 3000].map((v) => ({label: v === 0 ? "0" : `${v / 1000}s`, value: v}))}
+            value={Number(crcWait ?? 3000)}
+            onChange={(v) => setCrcWait(v)}
+          />
+          <ChoiceRow
+            label="Chunk writes"
+            options={[
+              {label: "no ack", value: false},
+              {label: "acked", value: true},
+            ]}
+            value={!!chunkAck}
+            onChange={(v) => setChunkAck(v)}
+          />
           <View style={{flexDirection: "row", gap: 8, marginTop: 8}}>
             <TouchableOpacity
               onPress={() => CoreModule.startG1StressTest(200, 1000)}
