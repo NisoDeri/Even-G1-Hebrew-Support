@@ -267,6 +267,19 @@ export type G1DebugInfo = {
   }
   navigation: NavigationStatus
   teleprompter: TeleprompterStatus
+  stress: {
+    running: boolean
+    total: number
+    sent: number
+    ok: number
+    failed: number
+    timeouts: number
+    recoveries: number
+    avgMs: number
+    maxMs: number
+    elapsedS: number
+    lastError: string
+  }
 }
 
 // Union type of all core events

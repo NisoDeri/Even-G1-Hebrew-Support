@@ -123,6 +123,33 @@ export default function G1DebugScreen() {
           )}
         </Card>
 
+        <Card title="PHASE 1 GATE: BMP STRESS TEST">
+          <Text style={{color: "#888", fontSize: 12, marginBottom: 8}}>
+            200 full-screen images, one per second. Pass = 0 failed and 0 timeouts. Midway, walk out of
+            Bluetooth range and come back: transfers must recover without restarting the app.
+          </Text>
+          <Stat label="Progress" value={`${info?.stress?.sent ?? 0} / ${info?.stress?.total ?? 0}${info?.stress?.running ? " (running)" : ""}`} />
+          <Stat label="OK / failed / timeouts" value={`${info?.stress?.ok ?? 0} / ${info?.stress?.failed ?? 0} / ${info?.stress?.timeouts ?? 0}`} warn={(info?.stress?.failed ?? 0) + (info?.stress?.timeouts ?? 0) > 0} />
+          <Stat label="Recoveries" value={info?.stress?.recoveries ?? 0} />
+          <Stat label="Avg / max transfer" value={`${info?.stress?.avgMs ?? 0} / ${info?.stress?.maxMs ?? 0} ms`} />
+          {!!info?.stress?.lastError && <Text style={{color: "#FF8A8A", fontSize: 11}}>{info.stress.lastError}</Text>}
+          <View style={{flexDirection: "row", gap: 8, marginTop: 8}}>
+            <TouchableOpacity
+              onPress={() => CoreModule.startG1StressTest(200, 1000)}
+              style={{backgroundColor: "#007AFF", borderRadius: 8, padding: 8}}>
+              <Text style={{color: "#FFF", fontSize: 12}}>Start 200 @ 1/s</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => CoreModule.startG1StressTest(10, 1000)}
+              style={{backgroundColor: "#3A3A3C", borderRadius: 8, padding: 8}}>
+              <Text style={{color: "#E8E8E8", fontSize: 12}}>Quick 10</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => CoreModule.stopG1StressTest()} style={{backgroundColor: "#442222", borderRadius: 8, padding: 8}}>
+              <Text style={{color: "#FF6666", fontSize: 12}}>Stop</Text>
+            </TouchableOpacity>
+          </View>
+        </Card>
+
         <Card title="NAVIGATION">
           <Stat label="Listening" value={info?.navigation?.active ? "yes" : "no"} />
           <Stat label="Navigating" value={info?.navigation?.navigating ? "yes" : "no"} />

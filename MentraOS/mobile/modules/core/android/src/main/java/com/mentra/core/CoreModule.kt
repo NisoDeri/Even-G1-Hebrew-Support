@@ -651,6 +651,7 @@ class CoreModule : Module() {
             out["arbiter"] = com.mentra.core.display.DisplayArbiter.snapshot()
             out["navigation"] = com.mentra.core.navigation.NavigationManager.getInstance().status()
             out["teleprompter"] = com.mentra.core.features.TeleprompterManager.getInstance().status()
+            out["stress"] = com.mentra.core.sgcs.g1.G1StressTest.status()
             out["connected"] = (coreManager?.sgc is com.mentra.core.sgcs.G1) &&
                 (GlassesStore.get("glasses", "connected") as? Boolean ?: false)
             out
@@ -667,6 +668,15 @@ class CoreModule : Module() {
             val bytes = com.mentra.core.sgcs.g1.G1Debug.parseHex(hex)
                 ?: return@AsyncFunction "invalid hex"
             g1.sendRawRequest(bytes, side, 1500L)
+        }
+
+        /** Phase 1 gate: N full-screen BMPs at a fixed interval (see G1StressTest). */
+        AsyncFunction("startG1StressTest") { count: Int, intervalMs: Int ->
+            com.mentra.core.sgcs.g1.G1StressTest.start(count, intervalMs.toLong())
+        }
+
+        AsyncFunction("stopG1StressTest") {
+            com.mentra.core.sgcs.g1.G1StressTest.stop()
         }
 
         AsyncFunction("getNavigationStatus") {

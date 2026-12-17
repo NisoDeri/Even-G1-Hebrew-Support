@@ -193,6 +193,8 @@ declare class CoreModule extends NativeModule<CoreModuleEvents> {
   getTeleprompterStatus(): Promise<TeleprompterStatus>
   deleteQuickNote(id: string): Promise<void>
   previewDashboard(): Promise<void>
+  startG1StressTest(count: number, intervalMs: number): Promise<void>
+  stopG1StressTest(): Promise<void>
 
   // Helper methods for type-safe observable store access
   updateGlasses(values: Partial<GlassesStatus>): Promise<void>
