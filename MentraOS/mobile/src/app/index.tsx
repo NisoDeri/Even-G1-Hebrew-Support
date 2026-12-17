@@ -31,6 +31,9 @@ const APP_STORE_URL = "https://mentra.glass/os"
 const PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=com.mentra.mentra"
 const NAVIGATION_DELAY = 300
 const DEEPLINK_DELAY = 1000
+// Personal app: no MentraOS account or cloud (docs/PRODUCTION_PLAN.md, "No account, no cloud").
+// The cloud start path stays in the code; set EXPO_PUBLIC_USE_MENTRA_CLOUD=1 to use it again.
+const USE_MENTRA_CLOUD = process.env.EXPO_PUBLIC_USE_MENTRA_CLOUD === "1"
 
 export default function InitScreen() {
   // Hooks
@@ -111,6 +114,21 @@ export default function InitScreen() {
       return
     }
     handleTokenExchange()
+  }
+
+  // Local start: no version check, login or token exchange. Mantle still pushes local settings
+  // to the native core and subscribes to glasses events.
+  const startLocal = async (): Promise<void> => {
+    console.log("INIT: local start (no MentraOS cloud or login)")
+    await mantle.init({cloud: false})
+    console.log("INIT: Mantle initialized (local)")
+    await new Promise((resolve) => setTimeout(resolve, NAVIGATION_DELAY))
+    if (!onboardingCompleted && !defaultWearable) {
+      replace("/onboarding/welcome", {transition: "fade"})
+      return
+    }
+    setAnimationDelayed()
+    clearHistoryAndGoHome({transition: "fade"})
   }
 
   const handleTokenExchange = async (): Promise<void> => {
@@ -252,6 +270,10 @@ export default function InitScreen() {
     // This prevents "navigate before mounting Root Layout" crashes (MENTRA-OS-152)
     if (!authLoading && isNavigationReady) {
       console.log("INIT: Auth loaded and navigation ready, starting init")
+      if (!USE_MENTRA_CLOUD) {
+        startLocal()
+        return
+      }
       init()
     }
   }, [authLoading, isNavigationReady])

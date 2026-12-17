@@ -81,25 +81,31 @@ class MantleManager {
   // run at app start on the init.tsx screen:
   // should only ever be run once
   // sets up the bridge and initializes app state
-  public async init() {
-    console.log("MANTLE: init()")
+  // cloud: false = local-only start (no MentraOS account or server; docs/PRODUCTION_PLAN.md,
+  // "No account, no cloud"). Only local settings -> core and the native event subscriptions run.
+  public async init({cloud = true}: {cloud?: boolean} = {}) {
+    console.log(`MANTLE: init() cloud=${cloud}`)
     await migrate() // do any local migrations here
-    const res = await restComms.loadUserSettings() // get settings from server
-    if (res.is_ok()) {
-      const loadedSettings = res.value
-      await useSettingsStore.getState().setManyLocally(loadedSettings) // write settings to local storage
-    } else {
-      console.error("MANTLE: No settings received from server")
-    }
+    if (cloud) {
+      const res = await restComms.loadUserSettings() // get settings from server
+      if (res.is_ok()) {
+        const loadedSettings = res.value
+        await useSettingsStore.getState().setManyLocally(loadedSettings) // write settings to local storage
+      } else {
+        console.error("MANTLE: No settings received from server")
+      }
 
-    // Send device timezone to cloud (used for calendar/time display)
-    this.syncTimezone()
+      // Send device timezone to cloud (used for calendar/time display)
+      this.syncTimezone()
+    }
 
     await CoreModule.updateCore(useSettingsStore.getState().getCoreSettings()) // send settings to core
     console.log("MANTLE: Settings sent to core")
 
-    this.initServices()
-    this.setupPeriodicTasks()
+    if (cloud) {
+      this.initServices()
+      this.setupPeriodicTasks()
+    }
     this.setupSubscriptions()
   }
 
