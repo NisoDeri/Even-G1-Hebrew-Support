@@ -55,7 +55,12 @@ Personal app, one phone (Galaxy S26 Ultra), `master` is the main branch.
 - **Claude Code, installed at user scope:**
   - Plugin `expo@claude-plugins-official`.
   - MCP servers `mobile-mcp` (`cmd /c npx -y @mobilenext/mobile-mcp@latest`), `screen-buffer`
-    (`uvx screen-buffer-mcp`) and `playwright` (`cmd /c npx -y @playwright/mcp@latest --isolated`).
+    and `playwright` (`cmd /c npx -y @playwright/mcp@latest --isolated`).
+    screen-buffer is installed with
+    `uv tool install --link-mode copy --with "mcp>=1.25,<2" screen-buffer-mcp` and runs as
+    `~/.local/bin/screen-buffer-mcp.exe`. Version 2.1.0 crashes with `mcp` 2.x, and uv's hard links
+    fail in this profile, so `UV_LINK_MODE=copy` is set. `MCP_TIMEOUT=60000` gives servers more
+    start time.
   - Skills `taste`, `extract-taste`, `evenhub-app-ui`, `evenhub-pixel-icons` (MIT; reviewed
     before install: no network or exfiltration code).
   - MCP servers and the plugin load only after Claude Code restarts.
