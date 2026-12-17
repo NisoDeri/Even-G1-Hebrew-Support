@@ -1,125 +1,131 @@
-# Status: 2026-12-17 (evening)
+# Status: 2026-12-17 (night, first session on the phone and glasses)
 
 Scope and priorities: `docs/PRODUCTION_PLAN.md` (its "Decisions that override" section wins).
-Personal app, one phone (Galaxy S26 Ultra), `master` is the main branch.
+Personal app, one phone (Galaxy S26 Ultra), one pair of G1 glasses, `master` is the main branch.
+Device facts with raw bytes: `docs/FIRMWARE_FACTS.md`.
 
 ## Where we are
 
-- **M0 = review phases 0–2: code done and built, not yet tested on the glasses.**
-  - Phase 0 (instrumentation): `G1Debug` + G1 Debug screen.
-  - Phase 1 (`G1Transport`): serialized writer per lens, write callbacks awaited, reply
-    correlation, `C9` checks, reset + retry.
-  - Phase 2 (`DisplayArbiter`): one display owner, coalescing, caption throttle, dedupe, input
-    routing.
-  - Commit `09ab299` has the details; they are also listed below.
-- **Build is green** on this PC:
-  - `assembleDebug` succeeds (arm64 APK).
-  - `:core:testDebugUnitTest`: **26/26 pass**.
-  - `bun run compile` (TypeScript): **0 errors in source files**. One config-level error remains,
-    and it predates this work: `tsconfig.json` lists `"types": ["react-native"]`, which RN 0.83 no
-    longer provides as a type library.
-- **Next:** install on the phone and run the device checks in `docs/FIRMWARE_FACTS.md` (needs you,
-  see "What I need from you").
+- **The app runs on the phone and talks to the glasses.**
+  - It starts without the MentraOS cloud or login. The glasses reconnected on their own: Android
+    still had both lenses bonded from the earlier build.
+  - Both lenses connect, every init command is acknowledged (`C9`), heartbeats are echoed (the
+    framing fix works), and head up/down, battery and case events arrive.
+- **Phase 1 (BMP transport): main bug found and fixed, gate not run yet.**
+  - Most BMP transfers were rejected at the CRC step (`16 … CA`). Cause: the glasses answer the end
+    packet (`20 C9`) before their storage thread has written the image to flash; the CRC is checked
+    against what has been written so far. Fix: wait before sending the CRC. Default is now 3000 ms:
+    2000 ms passed 58/58 worst-case frames, 1500 ms passed 0/10; +50% margin. Details:
+    `docs/FIRMWARE_FACTS.md` §3a.
+  - Not run yet: the 200-image gate with the walk-out-of-range part (needs you).
+- **Phase 2:** the head-up safety net is in. It has a unit test but hasn't been seen on the
+  glasses yet.
+- **Next:** see "What I need from you".
 
-## Changed since commit 09ab299
+## Changed in this session
 
-- **Heartbeat framing fixed:** it is now `25 06 00 <seq> 04 <seq>`. The old `25 06 <seq> 00 …` only
-  had a valid length when seq = 0. Covered by `G1PacketTest`.
-- **Phase 1 gate tool:** `G1StressTest`, plus a card on the G1 Debug screen ("Start 200 @ 1/s",
-  "Quick 10", "Stop").
-  - It sends numbered full-screen frames through the arbiter (owner SYSTEM) and waits for each
-    transfer's acked result.
-  - It shows OK / failed / timeouts / recoveries and avg / max ms.
-  - It keeps running through a disconnect, so the out-of-range test can be measured.
-  - New native functions: `startG1StressTest`, `stopG1StressTest`. Status is included in `getG1Debug`.
-- **G1 Debug `0x39` preset fixed:** now `39 04 00 00`. A bare `39` fails the firmware's length
-  check and gets status `FF`.
-- **Docs:**
-  - `docs/REVIEW_2026-12.md` and `docs/PRODUCTION_PLAN.md` added (from the planning chat).
-  - `docs/research/G1_PROTOCOL_NOTES.md` rewritten in our own words with source links and no
-    copied code.
-  - `docs/FIRMWARE_FACTS.md` template for the device checks.
-  - `.claude/skills/g1-display/SKILL.md` (project skill).
-  - `HANDOFF_PROMPT.md` replaced by a pointer to `docs/`; it no longer holds the device serial,
-    old local paths or the wrong display model.
-  - `MentraOS/mobile/CLAUDE.md` corrected: one screen at a time instead of "two layers",
-    arbiter/transport rules, crisp rendering, Windows build commands.
-
-## Developer environment (this PC, not in the repo)
-
-- **Repo:** `C:\g1\repo`, outside OneDrive. A shortcut in the Desktop `g1` folder opens it.
-- **Tools** in `C:\g1\tools`: JDK 17, Android SDK 36 (+ NDK 27.0/27.1, CMake), scrcpy 5.1,
-  `scripts/build-debug.sh`.
-- **User environment variables:** `JAVA_HOME`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, and `ADB`
-  (points scrcpy at the SDK's adb). `PATH` gained `platform-tools`, `jdk17\bin` and `scrcpy`.
-- **Claude Code, installed at user scope:**
-  - Plugin `expo@claude-plugins-official`.
-  - MCP servers `mobile-mcp` (`cmd /c npx -y @mobilenext/mobile-mcp@latest`), `screen-buffer`
-    and `playwright` (`cmd /c npx -y @playwright/mcp@latest --isolated`).
-    screen-buffer is installed with
-    `uv tool install --link-mode copy --with "mcp>=1.25,<2" screen-buffer-mcp` and runs as
-    `~/.local/bin/screen-buffer-mcp.exe`. Version 2.1.0 crashes with `mcp` 2.x, and uv's hard links
-    fail in this profile, so `UV_LINK_MODE=copy` is set. `MCP_TIMEOUT=60000` gives servers more
-    start time.
-  - Skills `taste`, `extract-taste`, `evenhub-app-ui`, `evenhub-pixel-icons` (MIT; reviewed
-    before install: no network or exfiltration code).
-  - MCP servers and the plugin load only after Claude Code restarts.
-- **Local-only, gitignored files needed to build:**
-  - `MentraOS/mobile/.env` (copy of `.env.example`);
-  - a placeholder `MentraOS/mobile/google-services.json`, so Firebase analytics won't report;
-  - `MentraOS/mobile/android/local.properties`.
+- **Local start, no MentraOS cloud or login** (`src/app/index.tsx`, `src/services/MantleManager.ts`).
+  - The MentraOS server answered HTTP 522, and the plan already says "no account, no cloud".
+  - Startup now skips the version check, login and token exchange. `mantle.init({cloud: false})`
+    still pushes the local settings to the native core and subscribes to glasses events.
+  - The cloud path is kept: `EXPO_PUBLIC_USE_MENTRA_CLOUD=1` brings it back.
+- **G1Transport:**
+  - Failure messages now say what we sent and what came back on each lens, the chunk replies,
+    and per-phase timing (`chunks …ms, end@…, crc@…, done@…`). Success logs carry the timing too.
+  - The reset sequence's replies are logged.
+  - Pacing settings are read for every transfer:
+    - `g1_bmp_chunk_delay_ms` (default 5);
+    - `g1_bmp_crc_wait_ms` (default **3000**, `G1Transport.BMP_CRC_WAIT_MS`);
+    - `g1_bmp_chunk_ack` (default off).
+- **G1 Debug screen:** "Pacing" controls in the stress-test card (chunk delay, wait before CRC,
+  acked chunk writes).
+- **Stress test (`G1StressTest`):**
+  - Every frame now rewrites all three 4 KB flash sectors (worst case), because write time grows
+    with the number of changed sectors.
+  - It claims SYSTEM for the whole run.
+  - Fixed a race: two quick starts used to stop both runs with 0 sent.
+- **DisplayArbiter:** head-up timeout. With no head event for 20 s after a head-up, the head is
+  treated as down: the dashboard is released and the screen cleared. Glasses lying on the desk had
+  kept the dashboard "up" and rewriting flash every 15 s. Wear detection is switched off at connect,
+  so there is no "not worn" event to use instead. New unit test.
+- **Docs:** `docs/FIRMWARE_FACTS.md` filled in:
+  - phone and glasses identity;
+  - unscripted `F5` events;
+  - the CRC race with every run;
+  - the connect sequence replies.
 
 ## What was tested
 
 | Check | Result |
 |---|---|
-| Debug build (arm64) | OK (`app-debug.apk`, 190 MB) |
-| JVM unit tests: transport chunk/CRC, heartbeat, BMP shift, nav parser, arbiter (9 scenarios) | 26/26 pass |
+| Debug build (arm64) | OK |
+| JVM unit tests (incl. new head-up timeout test) | 27/27 pass |
 | TypeScript | 0 source errors; 1 pre-existing tsconfig types error |
-| On phone / glasses | **Not yet**: no phone connected |
+| App on S26 Ultra (Android 17) | Starts locally, connects both lenses, home and settings screens work |
+| BMP, no wait (old behaviour) | Welcome card always `CA`; stress frames 0/10; dashboards about 1/3 OK |
+| BMP, 500 ms wait | Stress frames with unchanged top rows 10/10; dashboards still mostly fail |
+| BMP, 1500 ms wait, worst-case frames | 0/10 |
+| BMP, 2000 ms wait, worst-case frames | 58/58 (avg 2.85 s, max 3.8 s per frame) |
+| BMP, 3000 ms wait (new default) | **Not run on the glasses yet** (phone unplugged); on-phone setting is still 2000 |
+| Head-up timeout | Unit test only |
+| Phase 1 gate (200 + walk out) / phase 2 gate | Not run |
 
 ## Known issues / risks
 
-- Nothing has run on the phone or glasses yet. Expect runtime issues the JVM tests can't see:
-  BLE timing, permissions, Expo module wiring.
-- Single taps probably never arrive as `F5 01`: the research found that on 1.6.6 a dashboard tap
-  shows up as `22 08 00 00 02 …`. Dashboard widget cycling and notification paging by tap depend on
-  the device check.
-- The head-up action (`0x08`) is not set yet, so the firmware dashboard may still flash before ours
-  on head-up (gate step 5).
-- The long-press "release to finish recording" issue (B001) is not addressed yet.
-- The debug APK loads its JS from Metro over USB. Tests away from the PC (30 min mixed use, a drive)
-  need a standalone build with the JS bundled; I'll build one when we get there.
-- The navigation parser still needs real Hebrew and English Google Maps samples (debug toggle
-  "Record navigation samples").
+- **Frames are slow now:** about 3.8 s for an image that changes everything.
+  - The glasses show the new image only when the CRC packet is processed, so the dashboard
+    appears that long after head-up.
+  - Next step: scale the wait with the number of 4 KB sectors that changed versus the last image
+    each lens accepted. Identical image = no transfer; only the bottom rows changed = short wait.
+  - Captions at one frame every 1.5–2 s won't fit until then.
+- **On the phone, `g1_bmp_crc_wait_ms` is stored as 2000** (from the experiments): the new
+  3000 ms default only applies to a fresh install. Set "3s" in G1 Debug → Pacing before the gate.
+- **A dashboard frame can land after head-down.** A transfer that was already running when the head
+  went down finished after the clear (seen 23:15:13), so the image briefly showed and a flash write
+  happened with the head down. Phase 2: the arbiter should not start or finish a frame for an owner
+  that was released.
+- **Dashboard refresh:** every 15 s while it owns the screen, and each refresh is a full flash
+  write. The head-up timeout caps this at about one refresh per head-up.
+- **Android 17 16 KB page size:** the system warns that the native libraries aren't 16 KB aligned
+  (`liblc3`, `libonnxruntime`, `libvad_jni`, `libonnxruntime4j_jni`, `libtask_audio_jni` have
+  misaligned load segments; most others show "unknown error"). The app runs in compatibility mode.
+  Fix before the standalone build: rebuild our own `.so` files with 16 KB alignment and update the
+  third-party ones. `liblc3` is the glasses-microphone decoder.
+- **Firmware version unknown:** `6E 74` gets no reply on this firmware. Try `23 74` in G1 Debug
+  → Raw command.
+- Some MentraOS screens still call the cloud and show error banners ("APPLETS: Failed to get
+  applets"). Harmless; they get hidden in M5.
+- Tooling notes for this PC:
+  - mobile-mcp's swipe is refused on this Samsung, so scroll with `adb shell input swipe`.
+  - `uiautomator dump` is killed while mobile-mcp holds the UI automation session.
+  - screen-buffer MCP works after a Claude Code restart: this session started before its fix.
 
-## What I need from you
+## What I need from you (next session)
 
-1. **Phone:**
-   - Turn on Developer options: Settings → About phone → Software information → tap Build number
-     7 times.
-   - Turn on USB debugging.
-   - Connect the phone to this PC by USB and accept "Allow USB debugging" (tick "Always").
-2. **Glasses:** charge them. Force-stop the official Even app: only one app can connect to the
-   glasses at a time.
-3. **Claude Code:** restart it from `C:\g1\repo`, so the MCP servers, the Expo plugin and the
-   project skill load. Run `/mcp` and check that `mobile-mcp`, `screen-buffer` and `playwright`
-   show as connected.
+1. **Setup:**
+   - Connect the phone by USB.
+   - Take the glasses out of the case (arms open) and keep them near the phone.
+   - Don't use the phone while I run tests.
+2. **Phase 1 gate (about 15 min):** I set the wait to 3 s and press "Start 200". When I say so,
+   walk out of Bluetooth range for about 20 s, then come back.
+3. **Wear the glasses:**
+   - Confirm the images actually show: the dashboard on head-up and the stress frames.
+   - Do the scripted gestures for `docs/FIRMWARE_FACTS.md` §1–2 (single tap L/R, double tap,
+     long press, head up/down); I'll call each one.
 
 ## Plan (who does what)
 
-1. Claude: install the APK, start Metro, check the app with mobile-mcp. You grant permissions
-   (notifications, nearby devices, location, microphone, calendar, battery "unrestricted").
-2. You: pair the glasses in the app. Claude watches logcat.
-3. You + Claude: firmware checks 1–2 in `docs/FIRMWARE_FACTS.md`. You do the gestures; Claude reads
-   the bytes.
-4. You: phase 1 gate (stress test + walk out of range). Claude records the result.
-5. You: phase 2 gate (30 min mixed use, standalone build).
-6. Claude + you: head-up `0x08` test, then set it if `F5 02`/`03` still arrive.
-7. Then M1 height/depth (`DisplayGeometry` + calibration screen), M2 notifications, M3 dashboard
-   (native-dashboard spike first), M4 captions, …, as in the production plan.
+1. ~~Claude: install the APK, start Metro, check the app.~~ Done.
+2. ~~You: pair the glasses.~~ Not needed: the bond from the earlier build was reused.
+3. Claude: BMP CRC fix. **Done** (3 s default). Next: confirm 3 s on the glasses, then the
+   sector-aware wait.
+4. You + Claude: phase 1 gate (200 images + walk out of range).
+5. You + Claude: firmware checks 1–2 (gestures, `0x39` screen ids), firmware version.
+6. You: phase 2 gate (30 min mixed use, standalone build; needs the 16 KB alignment check).
+7. Claude + you: head-up `0x08` test, then M1 height/depth, M2 notifications, … as in the
+   production plan.
 
 ## Open questions
 
-- None blocking. The dashboard model will be decided by the native-dashboard spike after the
-  phase 2 gate (planning chat's answer 1).
+- Is a ~3–4 s delay before our dashboard appears acceptable until the sector-aware wait lands, or
+  should the firmware dashboard show meanwhile? (Planning chat)

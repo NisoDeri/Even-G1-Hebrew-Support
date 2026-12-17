@@ -7,9 +7,10 @@ or `adb logcat -s G1RAW:V` with "Raw TX/RX log" on.
 
 | Item | Value |
 |---|---|
-| Glasses firmware (left / right) | _pending_ |
-| Phone | Samsung Galaxy S26 Ultra, Android _pending_ |
-| App commit | _pending_ |
+| Glasses firmware (left / right) | _pending_: `6E 74` (sent at connect) gets no `6E` reply; try `23 74` next |
+| Glasses | Even G1, serial suffix 69 (`Even G1_69_L_03AB63`, `Even G1_69_R_E3843F`) |
+| Phone | Samsung Galaxy S26 Ultra (SM-S948B), Android 17 (API 37), BLE MTU negotiated 498 |
+| App commit | first device session 2026-12-17, see `docs/STATUS.md` |
 
 ## 1. Which touch events arrive (review F8)
 
@@ -22,7 +23,18 @@ head up, head down. Record the raw RX lines from the F5 list / packet log.
 | Firmware dashboard | | | | | | |
 | Our BMP (any frame) | | | | | | |
 
-Conclusion: _pending_
+Conclusion: _pending_ (scripted gestures not done yet).
+
+Unscripted observations on 2026-12-17 (raw `F5` packets; cause noted only when known):
+
+| Raw | Lens | When / likely cause |
+|---|---|---|
+| `F5 02` / `F5 03` | R | Head up / head down (matches the app's HEAD UP/DOWN log) |
+| `F5 0A <pct>` | L and R | Battery % per lens (e.g. L `4A` = 74, R `40` = 64); same values as `2C 01` |
+| `F5 00` | R | Seen twice at 23:26 while worn; gesture unknown (double tap?) |
+| `F5 1F` | L, R | Right after `F5 02` at 23:26, and during connect at 23:41 |
+| `F5 11`, `F5 12 02`, `F5 12`, `F5 1E` | L/R | During connect (23:40:55–23:41:06); meaning unknown |
+| `F5 08`, `F5 09 01`, `F5 0B`, `F5 0E`, `F5 0F 32` | L/R | Glasses put in the case at 23:55 (`0F 32` = case battery 50%?) |
 
 ## 2. Screen id via `0x39` (`39 04 00 00`, both lenses)
 
@@ -36,6 +48,46 @@ Conclusion: _pending_
 ## 3. Phase 1 gate: BMP transport
 
 G1 Debug → "Start 200 @ 1/s". Midway, walk out of Bluetooth range for ~20 s and come back.
+
+### 3a. CRC race (found 2026-12-17)
+
+Facts, from logs (G1Transport failure messages carry what we sent and what came back):
+
+- The `0x16` reply echoes **our** CRC plus a status: sent `16 79 68 A2 9B`, got `16 79 68 A2 9B CA`.
+  So our CRC-32 (java.util.zip.CRC32 over address + image, big-endian) is right; `CA` means the
+  glasses' running CRC differed when the packet arrived.
+- `0x15` chunks get no reply (write without response). The end packet `20 0D 0E` is answered with
+  `20 C9` about 400–1300 ms after the last chunk (median ~430 ms, max seen 1370 ms).
+- `20 C9` does **not** mean "written": the firmware compares `0x16` with the CRC of what its storage
+  thread has committed so far (decomp: `ble_process_put_req.c` / `try_to_save_file.c` /
+  `storage_commit_thread.c`). Full 4 KB blocks are written as they fill; the last partial block
+  (file bytes 8192–9853 = the **top ~23 rows**, BMP is bottom-up) only after the end marker.
+- After a `CA`, a dummy `16 00 00 00 00` is also answered `CA` while the storage thread is still
+  busy, and `C9` once it is idle. Retrying `0x16` alone cannot work (it resets the state):
+  resend the whole image.
+- The time needed grows with how many 4 KB sectors change. Stress frames that leave the top rows
+  unchanged pass with a 500 ms wait; frames that change all three sectors need about 2 s.
+
+Runs (stress test "Quick 10"/"Start 200", chunk delay 5 ms, no-ack chunk writes; wait = pause
+between `20 C9` and `0x16`):
+
+| Run | Frames | Wait | OK / total (first try) | Notes |
+|---|---|---|---|---|
+| A | text only, top rows unchanged | 0 | 0 / 10 | all retries failed too |
+| B | text only, top rows unchanged | 500 ms | 10 / 10 | avg 1.43 s per frame |
+| dashboard | live dashboard (all sectors change) | 0 / 500 / 1000 ms | ~6/17, ~3/20, ~2/6 | same images fail repeatedly |
+| D | worst case: all 3 sectors change | 1500 ms | 0 / 10 | all retries failed too |
+| E | worst case | 2000 ms | 10 / 10 | avg 2.9 s, max 3.6 s |
+| E2 | worst case | 2000 ms | 48 / 48 | avg 2.85 s, max 3.8 s; stopped at 48 (phone unplugged) |
+
+Decision: default wait **3000 ms** (smallest passing value 2000 ms + 50%), in
+`G1Transport.BMP_CRC_WAIT_MS` and the `g1_bmp_crc_wait_ms` setting (G1 Debug → Pacing).
+Cost: a worst-case frame takes ~3.8 s end to end, and the image appears only when `0x16` is
+processed (the storage thread then loads it), so this delays what the user sees. Follow-up:
+scale the wait with the number of 4 KB sectors that changed versus the last image the lens
+accepted (zero changed sectors = no write at all).
+
+### 3b. Gate runs
 
 | Run | OK | Failed | Timeouts | Recoveries | Avg / max ms | Notes |
 |---|---|---|---|---|---|---|
@@ -54,6 +106,19 @@ Notifications, dashboard head-ups, navigation, a few minutes with the head down.
 | A frame from a feature that did not own the screen | |
 | Flash writes in the head-down idle period | |
 | Flash writes per hour overall | |
+
+## 4b. Connect sequence (2026-12-17, raw log)
+
+Every init command was answered `C9` on both lenses: `4D FB` (init), `27 00` (wear detection
+off), `03 0A` (silent mode off), `18` (exit), `01 1F 01` (brightness), `04 …` (whitelist chunks).
+
+| Sent | Reply | Meaning |
+|---|---|---|
+| `26 08 00 01 02 01 04 05` | `26 06 00 01 02 C9` (L and R) | Height 4 / depth 5 accepted (native screens) |
+| `2C 01` | L `2C 66 4A …`, R `2C 66 40 …` | Battery 74% / 64% |
+| `25 06 00 <seq> 04 <seq>` | echoed unchanged | Heartbeat (framing fix confirmed) |
+| `6E 74` | none with `6E` | Firmware version query: wrong command for this firmware? |
+| (unsolicited) | R `22 0A 00 00 01 00 00 00 00 01` | Right after connect; meaning unknown |
 
 ## 5. Head-up action `0x08`
 
