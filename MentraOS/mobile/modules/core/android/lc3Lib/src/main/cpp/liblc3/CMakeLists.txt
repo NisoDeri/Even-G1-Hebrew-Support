@@ -36,3 +36,7 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
         # List libraries link to the target library
         android
         log)
+
+# 16 KB page size (Android 15+ devices such as the S26 Ultra on Android 17): NDK r27 still
+# aligns LOAD segments to 4 KB by default, which Android flags as incompatible.
+target_link_options(${CMAKE_PROJECT_NAME} PRIVATE "-Wl,-z,max-page-size=16384")
