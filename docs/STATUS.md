@@ -1,4 +1,4 @@
-# Status: 2026-12-17 (night, first session on the phone and glasses)
+# Status: 2026-12-18 (after the first session on the phone and glasses)
 
 Scope and priorities: `docs/PRODUCTION_PLAN.md` (its "Decisions that override" section wins).
 Personal app, one phone (Galaxy S26 Ultra), one pair of G1 glasses, `master` is the main branch.
@@ -44,6 +44,8 @@ Device facts with raw bytes: `docs/FIRMWARE_FACTS.md`.
     with the number of changed sectors.
   - It claims SYSTEM for the whole run.
   - Fixed a race: two quick starts used to stop both runs with 0 sent.
+  - "Test frames change" selector (setting `g1_stress_sectors`: all / top / middle / bottom /
+    text) to measure write time per sector. Built, not yet run on the glasses.
 - **DisplayArbiter:** head-up timeout. With no head event for 20 s after a head-up, the head is
   treated as down: the dashboard is released and the screen cleared. Glasses lying on the desk had
   kept the dashboard "up" and rewriting flash every 15 s. Wear detection is switched off at connect,
@@ -86,11 +88,19 @@ Device facts with raw bytes: `docs/FIRMWARE_FACTS.md`.
   that was released.
 - **Dashboard refresh:** every 15 s while it owns the screen, and each refresh is a full flash
   write. The head-up timeout caps this at about one refresh per head-up.
-- **Android 17 16 KB page size:** the system warns that the native libraries aren't 16 KB aligned
-  (`liblc3`, `libonnxruntime`, `libvad_jni`, `libonnxruntime4j_jni`, `libtask_audio_jni` have
-  misaligned load segments; most others show "unknown error"). The app runs in compatibility mode.
-  Fix before the standalone build: rebuild our own `.so` files with 16 KB alignment and update the
-  third-party ones. `liblc3` is the glasses-microphone decoder.
+- **Android 17 16 KB page size.** On install the system warns that the native libraries aren't
+  16 KB aligned, and the app runs in compatibility mode.
+  - Checked with `llvm-readelf` on the APK: only 5 libraries are really misaligned (4 KB LOAD
+    segments). The "unknown error" lines for the other ~40 are noise: they are 16 KB aligned.
+  - **Fixed:** `liblc3.so`, ours, the glasses-microphone decoder. Linker flag
+    `-Wl,-z,max-page-size=16384` in `lc3Lib/.../liblc3/CMakeLists.txt`; verified `0x4000`.
+  - **Still misaligned (third-party):**
+    - `libonnxruntime.so` and `libonnxruntime4j_jni.so`: onnxruntime is pinned to 1.17.1 in
+      `modules/core/android/build.gradle` for sherpa-onnx 1.12.8 and Silero VAD;
+    - `libvad_jni.so`: android-vad 2.0.9;
+    - `libtask_audio_jni.so`: MediaPipe tasks-audio.
+  - These belong to captions and VAD (M4) and local AI (M6), where the plan replaces or upgrades
+    them. Upgrade them there, not now.
 - **Firmware version unknown:** `6E 74` gets no reply on this firmware. Try `23 74` in G1 Debug
   → Raw command.
 - Some MentraOS screens still call the cloud and show error banners ("APPLETS: Failed to get
@@ -106,9 +116,19 @@ Device facts with raw bytes: `docs/FIRMWARE_FACTS.md`.
    - Connect the phone by USB.
    - Take the glasses out of the case (arms open) and keep them near the phone.
    - Don't use the phone while I run tests.
-2. **Phase 1 gate (about 15 min):** I set the wait to 3 s and press "Start 200". When I say so,
+2. **Key experiment first (about 5 min, glasses on):** does the image appear even when the
+   CRC check answers `CA`?
+   - From the decompiled firmware, the storage thread loads the image for display when it
+     processes `0x16`, after writing everything queued. So an early `0x16` may give `CA` and
+     still show the right image.
+   - Run stress frames at wait 0 and at 3 s. You read out the frame counter you see.
+   - If the frames show at wait 0: latency-sensitive owners (captions, teleprompter) can skip
+     the wait, with verified frames only where it matters.
+   - If not: make the wait depend on which sectors changed. The new "Test frames change"
+     selector (all / top / mid / bottom / text) measures the time per sector.
+3. **Phase 1 gate (about 15 min):** I set the wait to 3 s and press "Start 200". When I say so,
    walk out of Bluetooth range for about 20 s, then come back.
-3. **Wear the glasses:**
+4. **Wear the glasses:**
    - Confirm the images actually show: the dashboard on head-up and the stress frames.
    - Do the scripted gestures for `docs/FIRMWARE_FACTS.md` §1–2 (single tap L/R, double tap,
      long press, head up/down); I'll call each one.
