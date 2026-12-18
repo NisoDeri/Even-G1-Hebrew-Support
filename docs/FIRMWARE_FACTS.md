@@ -23,7 +23,19 @@ head up, head down. Record the raw RX lines from the F5 list / packet log.
 | Firmware dashboard | | | | | | |
 | Our BMP (any frame) | | | | | | |
 
-Conclusion: _pending_ (scripted gestures not done yet).
+Scripted run 2026-12-18 at the idle screen (head-up angle 60°, then 35°):
+
+| Gesture | Raw | Notes |
+|---|---|---|
+| Single tap L / R | nothing | as expected for 1.6.x |
+| Double tap L / R | `F5 00` from that lens | arrives reliably |
+| Long press L, release | `F5 17`, then `F5 18` | firmware opens its Even AI "recording" screen |
+| Long press R | nothing | |
+| Head up / down | `F5 02` / `F5 03` (R) | not at a 60° angle; arrives at 35° |
+| Firmware dashboard open / close | `F5 1E` / `F5 1F` (L and R) | plus R `22 0A 00 00 01 00 00 00 00 01` while it shows |
+
+Conclusion: double tap and long press L are usable inputs; single taps are not. With head-up
+action = firmware dashboard, every head-up opens the stock dashboard (`F5 1E`) and fights ours.
 
 Unscripted observations on 2026-12-17 (raw `F5` packets; cause noted only when known):
 
@@ -160,9 +172,10 @@ off), `03 0A` (silent mode off), `18` (exit), `01 1F 01` (brightness), `04 …` 
 
 | Check | Result |
 |---|---|
-| `08 06 00 00 04 00` (get) reply | |
-| After `08 06 00 00 03 02` (do nothing): do `F5 02` / `F5 03` still arrive? | |
-| Does our dashboard still appear on head-up? | |
+| `08 06 00 00 04 00` (get) reply | `08 06 00 00 04 00`: action `00` (firmware dashboard), 2026-12-18 |
+| `08 06 00 01 03 02` (set do nothing) | echoed by both lenses; GET then answers `08 06 00 02 04 02` |
+| After "do nothing": do `F5 02` / `F5 03` still arrive? | Yes per captures in the research notes (high confidence); to confirm in normal use |
+| Does our dashboard still appear on head-up? | To confirm in normal use (the app now sets "do nothing" on every connect) |
 
 ## 6. Other VERIFY items (later milestones)
 

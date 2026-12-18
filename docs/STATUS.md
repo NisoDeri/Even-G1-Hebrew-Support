@@ -24,6 +24,20 @@ Device facts with raw bytes: `docs/FIRMWARE_FACTS.md`.
     glasses:** after ~100 s the right lens's flash fell behind and needed ~45 s to recover. The
     gate tests a load the app should never produce. See open questions.
 - **Phase 2:** the head-up safety net is in (unit test). It hasn't been seen on the glasses yet.
+- **"One screen at a time" fix (11:25).** The display was a mess: the stock dashboard, our
+  dashboard and the Even AI screen all showed together. Changes, built and unit-tested
+  (28/28); the connect sequence was checked in the logs:
+  - **Head-up action "do nothing"** (`08 06 00 <seq> 03 02`) is set on every connect while our
+    dashboard is active, and restored to the firmware dashboard when ours is turned off. This
+    was verified with GET (`… 04 00` → `… 04 02`).
+  - **The Even AI screen after a left long press** is closed with `0x18` at once (press and
+    release) when the app's AI feature isn't using it. The owner of the screen is then redrawn.
+  - **A frame that's no longer wanted is never shown.** The transport asks the arbiter right
+    before the CRC (the step that makes the glasses show the image). If the owner was released
+    meanwhile (e.g. head down during the ~3 s dashboard transfer), the CRC is skipped and the
+    state reset. Counted as "cancelled", not "failed".
+  - **No welcome card at connect.** It collided with the connect commands and flashed.
+  - Not changed: the ~3 s it takes a full-screen BMP to appear (firmware limit).
 
 ## Changed today (2026-12-18)
 
@@ -72,14 +86,11 @@ Device facts with raw bytes: `docs/FIRMWARE_FACTS.md`.
   - USB tethering on the phone switched on at one point.
   - mobile-mcp's swipe is refused on this Samsung, so scroll with `adb shell input swipe`.
 
-## Next (needs you, short sessions)
+## Next (needs you, one short check)
 
-1. **Gestures for the firmware checks (~5 min, glasses on):** single tap L/R, double tap, long
-   press, head up/down. I call each one and read the raw `F5` bytes (`FIRMWARE_FACTS.md` §1–2).
-2. **Dashboard in normal use (~5 min):** look up a few times and confirm our dashboard appears.
-   This also confirms the 2.6 s timing visually.
-3. **Walk out of range (~3 min):** a few frames, carry the glasses out of range for 30 s, come
-   back, confirm the next frame shows. This replaces the 200-frame part of the gate.
+Gestures are done (`FIRMWARE_FACTS.md` §1). One final check in normal use, no test screens:
+look up (only our dashboard, ~3 s later), look down (it goes away, nothing appears late),
+long-press left (no Even AI left on screen), double tap (dismisses). Then the out-of-range walk.
 
 ## Plan (who does what)
 
