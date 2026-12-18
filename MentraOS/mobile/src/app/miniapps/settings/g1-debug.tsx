@@ -56,7 +56,7 @@ function ToggleRow({label, sub, value, onChange}: {label: string; sub: string; v
   )
 }
 
-function ChoiceRow<T extends number | boolean>({
+function ChoiceRow<T extends number | boolean | string>({
   label,
   options,
   value,
@@ -95,6 +95,7 @@ export default function G1DebugScreen() {
   const [chunkDelay, setChunkDelay] = useSetting<number>(SETTINGS.g1_bmp_chunk_delay_ms.key)
   const [crcWait, setCrcWait] = useSetting<number>(SETTINGS.g1_bmp_crc_wait_ms.key)
   const [chunkAck, setChunkAck] = useSetting<boolean>(SETTINGS.g1_bmp_chunk_ack.key)
+  const [stressSectors, setStressSectors] = useSetting<string>(SETTINGS.g1_stress_sectors.key)
   const timer = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const refresh = useCallback(async () => {
@@ -183,6 +184,18 @@ export default function G1DebugScreen() {
             ]}
             value={!!chunkAck}
             onChange={(v) => setChunkAck(v)}
+          />
+          <ChoiceRow
+            label="Test frames change"
+            options={[
+              {label: "all", value: "all"},
+              {label: "top", value: "top"},
+              {label: "mid", value: "middle"},
+              {label: "bottom", value: "bottom"},
+              {label: "text", value: "text"},
+            ]}
+            value={stressSectors ?? "all"}
+            onChange={(v) => setStressSectors(v)}
           />
           <View style={{flexDirection: "row", gap: 8, marginTop: 8}}>
             <TouchableOpacity

@@ -583,6 +583,14 @@ export const SETTINGS: Record<string, Setting> = {
     saveOnServer: false,
     persist: true,
   },
+  // Stress test: which 4 KB sectors each frame rewrites (all / top / middle / bottom / text)
+  g1_stress_sectors: {
+    key: "g1_stress_sectors",
+    defaultValue: () => "all",
+    writable: true,
+    saveOnServer: false,
+    persist: true,
+  },
   // AI Assistant
   ai_enabled: {
     key: "ai_enabled",
@@ -724,6 +732,7 @@ const CORE_SETTINGS_KEYS: string[] = [
   SETTINGS.g1_bmp_chunk_delay_ms.key,
   SETTINGS.g1_bmp_crc_wait_ms.key,
   SETTINGS.g1_bmp_chunk_ack.key,
+  SETTINGS.g1_stress_sectors.key,
   // AI Assistant:
   SETTINGS.ai_enabled.key,
   SETTINGS.ai_provider.key,

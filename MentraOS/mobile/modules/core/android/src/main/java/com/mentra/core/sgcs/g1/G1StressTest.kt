@@ -1,6 +1,7 @@
 package com.mentra.core.sgcs.g1
 
 import com.mentra.core.Bridge
+import com.mentra.core.GlassesStore
 import com.mentra.core.display.DisplayArbiter
 import com.mentra.core.display.DisplayArbiter.Owner
 import com.mentra.core.hebrew.HebrewTextRenderer
@@ -54,7 +55,7 @@ object G1StressTest {
         val interval = intervalMs.coerceAtLeast(300)
         DisplayArbiter.claim(Owner.SYSTEM)
         thread = Thread({ run(interval, gen) }, "G1StressTest").also { it.start() }
-        Bridge.log("$TAG: started $total frames every ${interval}ms")
+        Bridge.log("$TAG: started $total frames every ${interval}ms, sectors ${GlassesStore.get("core", "g1_stress_sectors") ?: "all"}")
     }
 
     @Synchronized
@@ -68,10 +69,23 @@ object G1StressTest {
         if (wasRunning) DisplayArbiter.release(Owner.SYSTEM)
     }
 
-    /** XOR a dash pattern into one row of each sector; the phase flips every frame. */
+    /**
+     * Which sectors each frame rewrites, from the `g1_stress_sectors` setting (G1 Debug):
+     * "all" (default, worst case), "top" (rows 0-22 = last, partial 4 KB block), "middle",
+     * "bottom", or "text" (only the counter text changes). Used to model write time per sector.
+     */
+    private fun sectorRows(): IntArray = when (GlassesStore.get("core", "g1_stress_sectors") as? String) {
+        "top" -> intArrayOf(SECTOR_ROWS[0])
+        "middle" -> intArrayOf(SECTOR_ROWS[1])
+        "bottom" -> intArrayOf(SECTOR_ROWS[2])
+        "text" -> intArrayOf()
+        else -> SECTOR_ROWS
+    }
+
+    /** XOR a dash pattern into one row of each chosen sector; the phase flips every frame. */
     private fun touchAllSectors(bmp: ByteArray, frame: Int) {
         val pattern = if (frame % 2 == 0) 0xF0 else 0x0F
-        for (row in SECTOR_ROWS) {
+        for (row in sectorRows()) {
             val offset = BMP_HEADER + (ROWS - 1 - row) * ROW_BYTES
             if (offset + ROW_BYTES > bmp.size) continue
             for (b in 0 until ROW_BYTES) {
