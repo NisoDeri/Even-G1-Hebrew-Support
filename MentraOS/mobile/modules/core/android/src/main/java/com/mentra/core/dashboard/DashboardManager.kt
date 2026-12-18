@@ -75,7 +75,17 @@ class DashboardManager private constructor() : DisplayArbiter.Client {
         startPeriodicRefresh()
         startAutoCycle()
         fetchTask = scheduler.scheduleAtFixedRate({ fetchAsync(redraw = true) }, 0, REMOTE_FETCH_MINUTES, TimeUnit.MINUTES)
+        setFirmwareHeadUpAction(2) // our dashboard owns head-up: firmware dashboard off
         Bridge.log("$TAG: Dashboard activated")
+    }
+
+    /** 2 = firmware does nothing on head-up (ours shows), 0 = firmware dashboard. See G1.sendHeadUpActionCommand. */
+    private fun setFirmwareHeadUpAction(action: Int) {
+        try {
+            (com.mentra.core.CoreManager.getInstance().sgc as? com.mentra.core.sgcs.G1)?.sendHeadUpActionCommand(action)
+        } catch (e: Exception) {
+            Bridge.log("$TAG: could not set head-up action: ${e.message}")
+        }
     }
 
     fun deactivate() {
@@ -86,6 +96,7 @@ class DashboardManager private constructor() : DisplayArbiter.Client {
         fetchTask?.cancel(false)
         fetchTask = null
         DisplayArbiter.setDashboardClient(null)
+        setFirmwareHeadUpAction(0) // give head-up back to the firmware dashboard
         Bridge.log("$TAG: Dashboard deactivated")
     }
 

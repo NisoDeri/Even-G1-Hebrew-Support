@@ -29,7 +29,7 @@ class DisplayArbiterTest {
     @Before
     fun setUp() {
         DisplayArbiter.resetForTest()
-        DisplayArbiter.testSink = { f ->
+        DisplayArbiter.testSink = { f, _ ->
             gate?.await(5, TimeUnit.SECONDS)
             sent.add(describe(f))
             true
@@ -180,6 +180,34 @@ class DisplayArbiterTest {
         assertFalse(DisplayArbiter.headUp)
         assertEquals(null, DisplayArbiter.currentOwner())
         assertEquals("clear", sent.last())
+    }
+
+    @Test
+    fun frameIsNotCommittedWhenOwnerIsReleasedMidTransfer() {
+        // The sink plays a slow (~3 s) glasses transfer: it waits, then asks the arbiter's
+        // "still wanted?" check right before the CRC, like G1Transport does.
+        val transferRunning = CountDownLatch(1)
+        val finishTransfer = CountDownLatch(1)
+        DisplayArbiter.testSink = { f, stillWanted ->
+            if (f is Frame.Bitmap) {
+                transferRunning.countDown()
+                finishTransfer.await(5, TimeUnit.SECONDS)
+            }
+            val commit = stillWanted.asBoolean
+            sent.add(if (commit) describe(f) else "cancelled:${describe(f)}")
+            commit
+        }
+        DisplayArbiter.submitBitmap(Owner.DASHBOARD, bmp(7))
+        assertTrue(transferRunning.await(2, TimeUnit.SECONDS))
+        DisplayArbiter.release(Owner.DASHBOARD) // head went down while the frame was on its way
+        finishTransfer.countDown()
+        DisplayArbiter.awaitIdleForTest()
+        assertEquals(listOf("cancelled:bmp:7", "clear"), sent.toList())
+
+        // Next head-up: the same image is sent again (it was never shown).
+        DisplayArbiter.submitBitmap(Owner.DASHBOARD, bmp(7))
+        DisplayArbiter.awaitIdleForTest()
+        assertEquals("bmp:7", sent.last())
     }
 
     @Test

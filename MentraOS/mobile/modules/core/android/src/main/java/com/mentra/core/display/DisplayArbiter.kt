@@ -6,6 +6,7 @@ import com.mentra.core.GlassesStore
 import com.mentra.core.sgcs.G1
 import java.util.EnumMap
 import java.util.concurrent.Executors
+import java.util.function.BooleanSupplier
 
 /**
  * Single owner of the glasses display (review bug 4, phase 2).
@@ -212,8 +213,11 @@ object DisplayArbiter {
         }
     }
 
-    /** Test hook: when set, frames go here instead of the glasses. Returns transfer success. */
-    @Volatile internal var testSink: ((Frame) -> Boolean)? = null
+    /**
+     * Test hook: when set, frames go here instead of the glasses. Returns transfer success. The
+     * second argument is the same "still wanted?" check the glasses transfer gets before its CRC.
+     */
+    @Volatile internal var testSink: ((Frame, BooleanSupplier) -> Boolean)? = null
 
     internal fun resetForTest() {
         synchronized(lock) {
@@ -247,13 +251,18 @@ object DisplayArbiter {
 
     private fun send(p: Pending) {
         val frame = p.frame
+        // A full-screen BMP takes ~3 s and is shown only when its CRC is sent. If the owner was
+        // released or outranked meanwhile (e.g. head down while the dashboard was on its way),
+        // the transport skips the CRC and the frame never appears.
+        val owner = p.owner
+        val stillWanted = BooleanSupplier { owner == null || isTop(owner) }
         val sink = testSink
         if (sink != null) {
             if (frame is Frame.Bitmap && shownBmp?.contentEquals(frame.bmp) == true) {
                 framesDeduped++
                 return
             }
-            val ok = sink(frame)
+            val ok = sink(frame, stillWanted)
             if (ok) {
                 framesSent++
                 shownOwner = if (frame is Frame.Clear) null else p.owner
@@ -272,7 +281,8 @@ object DisplayArbiter {
                     return
                 }
                 val ok = if (sgc is G1) {
-                    if (depthDisparityEnabled()) sendWithDisparity(sgc, frame.bmp) else sgc.displayBitmapImage(frame.bmp)
+                    if (depthDisparityEnabled()) sendWithDisparity(sgc, frame.bmp, stillWanted)
+                    else sgc.displayBitmapImage(frame.bmp, stillWanted)
                 } else {
                     sgc.displayBitmap(android.util.Base64.encodeToString(frame.bmp, android.util.Base64.NO_WRAP))
                 }
@@ -305,13 +315,13 @@ object DisplayArbiter {
      * Experimental (review bug 12, "verify"): perceived depth on a binocular display comes from
      * horizontal disparity, so each eye gets the same frame shifted by +-d pixels.
      */
-    private fun sendWithDisparity(g1: G1, bmp: ByteArray): Boolean {
+    private fun sendWithDisparity(g1: G1, bmp: ByteArray, stillWanted: BooleanSupplier): Boolean {
         val depth = (GlassesStore.get("core", "dashboard_depth") as? Number)?.toInt() ?: 5
         val d = ((depth - 5) * 2).coerceIn(-10, 10)
-        if (d == 0) return g1.displayBitmapImage(bmp)
+        if (d == 0) return g1.displayBitmapImage(bmp, stillWanted)
         val left = BmpTools.shiftHorizontally(bmp, -d)
         val right = BmpTools.shiftHorizontally(bmp, d)
-        return g1.displayBitmapImagePerEye(left, right)
+        return g1.displayBitmapImagePerEye(left, right, stillWanted)
     }
 
     private fun depthDisparityEnabled(): Boolean =
@@ -371,6 +381,7 @@ object DisplayArbiter {
     }
 
     /** Called when the glasses (re)connect: redraw the owner, the old image may be gone. */
+    @JvmStatic
     fun onGlassesReady() {
         invalidateShown()
         control.execute {

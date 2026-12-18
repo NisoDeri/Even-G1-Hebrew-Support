@@ -89,6 +89,12 @@ object G1Debug {
     @JvmStatic
     fun bmpRecovery() { bmpRecoveries++ }
 
+    /** Transfers stopped before the CRC because the frame was no longer wanted (not shown). */
+    @Volatile var bmpCancelled = 0L; private set
+
+    @JvmStatic
+    fun bmpTransferCancelled() { bmpCancelled++ }
+
     @JvmStatic
     fun writeRetry() { writeRetries++ }
 
@@ -112,6 +118,7 @@ object G1Debug {
             "bmpOk" to bmpOk,
             "bmpFailed" to bmpFailed,
             "bmpRecoveries" to bmpRecoveries,
+            "bmpCancelled" to bmpCancelled,
             "writeRetries" to writeRetries,
             "writeFailures" to writeFailures,
             "lastBmpMs" to lastBmpMs,
@@ -127,7 +134,7 @@ object G1Debug {
     fun clear() {
         synchronized(ring) { ring.clear() }
         synchronized(f5Events) { f5Events.clear() }
-        bmpOk = 0; bmpFailed = 0; bmpRecoveries = 0; writeRetries = 0; writeFailures = 0
+        bmpOk = 0; bmpFailed = 0; bmpRecoveries = 0; bmpCancelled = 0; writeRetries = 0; writeFailures = 0
         lastBmpError = ""
     }
 

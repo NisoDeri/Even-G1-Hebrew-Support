@@ -13,6 +13,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.function.BooleanSupplier
 import java.util.zip.CRC32
 
 /**
@@ -83,6 +84,8 @@ class G1Transport(private val link: Link) {
          * 2600 ms sits in the middle of that window.
          */
         const val BMP_CRC_WAIT_MS = 2600L
+        /** transferOnce() result when the caller no longer wants the frame (no CRC sent). */
+        private const val CANCELLED = "cancelled"
         /** After a failure, poll the busy probe at this interval until both lenses are idle. */
         private const val BMP_IDLE_POLL_MS = 400L
         private const val BMP_IDLE_TIMEOUT_MS = 6000L
@@ -252,10 +255,19 @@ class G1Transport(private val link: Link) {
      * Blocks the calling thread (~0.5-1 s). Never call from the main thread.
      * Returns true only when both lenses acknowledged end + CRC with C9.
      */
-    fun sendBmp(image: ByteArray): Boolean = sendBmp(image, image)
+    @JvmOverloads
+    fun sendBmp(image: ByteArray, stillWanted: BooleanSupplier? = null): Boolean = sendBmp(image, image, stillWanted)
 
-    /** Per-eye variant (different image per lens, e.g. for the depth-disparity experiment). */
-    fun sendBmp(left: ByteArray, right: ByteArray): Boolean {
+    /**
+     * Per-eye variant (different image per lens, e.g. for the depth-disparity experiment).
+     *
+     * [stillWanted] is checked right before the 0x16 CRC, which is what makes the glasses show
+     * the image. If it returns false (e.g. the head went down and the dashboard was released while
+     * the ~3 s transfer was running) the CRC is never sent, the firmware state is reset, and the
+     * image is never displayed. Returns false in that case.
+     */
+    @JvmOverloads
+    fun sendBmp(left: ByteArray, right: ByteArray, stillWanted: BooleanSupplier? = null): Boolean {
         val images = mapOf(Side.LEFT to left, Side.RIGHT to right)
         synchronized(bmpLock) {
             val start = System.currentTimeMillis()
@@ -267,13 +279,21 @@ class G1Transport(private val link: Link) {
                 resetBmpState()
                 bmpNeedsReset = false
             }
-            var error = transferOnce(images)
-            if (error != null) {
+            var error = transferOnce(images, stillWanted)
+            if (error != null && error != CANCELLED) {
                 Bridge.log("$TAG: BMP transfer failed ($error) - resetting firmware state and retrying once")
                 G1Debug.bmpRecovery()
                 resetBmpState()
-                error = transferOnce(images)
-                if (error != null) bmpNeedsReset = true
+                error = if (stillWanted?.asBoolean == false) CANCELLED else transferOnce(images, stillWanted)
+                if (error != null && error != CANCELLED) bmpNeedsReset = true
+            }
+            if (error == CANCELLED) {
+                // Chunks and end packet were sent but no CRC: reset so the next transfer starts
+                // clean. The reset's dummy CRC mismatches, so the image is not shown.
+                resetBmpState()
+                G1Debug.bmpTransferCancelled()
+                Bridge.log("$TAG: BMP cancelled before the CRC (no longer wanted), not shown")
+                return false
             }
             val elapsed = System.currentTimeMillis() - start
             G1Debug.bmpTransferDone(error == null, elapsed, error)
@@ -314,8 +334,8 @@ class G1Transport(private val link: Link) {
         }
     }
 
-    /** One transfer attempt. Returns null on success or an error description. */
-    private fun transferOnce(images: Map<Side, ByteArray>): String? {
+    /** One transfer attempt. Returns null on success, [CANCELLED], or an error description. */
+    private fun transferOnce(images: Map<Side, ByteArray>, stillWanted: BooleanSupplier? = null): String? {
         chunkReplies.clear()
         val chunkDelay = tuning("g1_bmp_chunk_delay_ms", BMP_CHUNK_DELAY_MS)
         val crcWait = tuning("g1_bmp_crc_wait_ms", BMP_CRC_WAIT_MS)
@@ -360,6 +380,7 @@ class G1Transport(private val link: Link) {
             } catch (_: InterruptedException) {
             }
         }
+        if (stillWanted?.asBoolean == false) return CANCELLED
         val tCrcStart = System.currentTimeMillis() - t0
         val crcPackets = images.mapValues { buildCrcPacket(it.value) }
         val crcReplies = if (images.getValue(Side.LEFT).contentEquals(images.getValue(Side.RIGHT))) {

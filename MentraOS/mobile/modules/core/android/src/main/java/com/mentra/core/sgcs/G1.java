@@ -625,6 +625,10 @@ public class G1 extends SGCManager {
                             com.mentra.core.ai.AIChatManager aiMgr = com.mentra.core.ai.AIChatManager.getInstance();
                             if (aiMgr.isFeatureActive()) {
                                 aiMgr.onAIStartRecording();
+                            } else {
+                                // Nobody handles Even AI: the firmware's "recording" screen would
+                                // stay up and fight our display. Leave it at once.
+                                closeFirmwareEvenAi("long press");
                             }
                         }
                         // EVEN AI STOP (Release left TouchBar) - 0xF5 0x18
@@ -633,6 +637,8 @@ public class G1 extends SGCManager {
                             com.mentra.core.ai.AIChatManager aiMgr2 = com.mentra.core.ai.AIChatManager.getInstance();
                             if (aiMgr2.isFeatureActive()) {
                                 aiMgr2.onAIStopRecording();
+                            } else {
+                                closeFirmwareEvenAi("release");
                             }
                         }
                         // BATTERY RESPONSE
@@ -2574,6 +2580,19 @@ public class G1 extends SGCManager {
         // EventBus.getDefault().post(new HeadUpAngleEvent(headUpAngle));
     }
 
+    /**
+     * Head-up action: 0 = show the firmware dashboard (glasses default), 2 = do nothing.
+     * Verified on our glasses 2026-12-18 (FIRMWARE_FACTS.md section 5): get `08 06 00 <seq> 04 00`
+     * answered `… 04 00`, set `… 03 02` echoed, get then answered `… 04 02`. With our own dashboard
+     * active the firmware dashboard must stay off, or the two fight on every head-up.
+     */
+    public void sendHeadUpActionCommand(int action) {
+        dashPositionCounter++;
+        byte[] cmd = new byte[] { 0x08, 0x06, 0x00, (byte) (dashPositionCounter & 0xFF), 0x03, (byte) action };
+        Bridge.log("G1: Head-up action => " + (action == 2 ? "do nothing (our dashboard)" : "firmware dashboard"));
+        sendDataSequentially(cmd, false, 100);
+    }
+
     public void sendDashboardPositionCommand(int height, int depth) {
         height = Math.max(0, Math.min(height, 8));
         depth = Math.max(1, Math.min(depth, 9));
@@ -3018,7 +3037,18 @@ public class G1 extends SGCManager {
      * @return true only when both lenses acknowledged end + CRC.
      */
     public boolean displayBitmapImage(byte[] bmpData) {
-        return displayBitmapImage(bmpData, null);
+        return displayBitmapImage(bmpData, (BmpProgressCallback) null);
+    }
+
+    /**
+     * Arbiter path: [stillWanted] is checked right before the CRC (which is what makes the glasses
+     * show the image). If the owner was released meanwhile, the image is never shown.
+     */
+    public boolean displayBitmapImage(byte[] bmpData, java.util.function.BooleanSupplier stillWanted) {
+        if (bmpData == null || bmpData.length <= 62) return false;
+        boolean ok = transport.sendBmp(invertBmpPixels(bmpData), stillWanted);
+        if (ok) lastThingDisplayedWasAnImage = true;
+        return ok;
     }
 
     public boolean displayBitmapImage(byte[] bmpData, BmpProgressCallback callback) {
@@ -3046,8 +3076,12 @@ public class G1 extends SGCManager {
 
     /** Different image per lens (experimental depth-by-disparity mode). Blocking, like above. */
     public boolean displayBitmapImagePerEye(byte[] leftBmp, byte[] rightBmp) {
+        return displayBitmapImagePerEye(leftBmp, rightBmp, null);
+    }
+
+    public boolean displayBitmapImagePerEye(byte[] leftBmp, byte[] rightBmp, java.util.function.BooleanSupplier stillWanted) {
         if (leftBmp == null || rightBmp == null || leftBmp.length <= 62 || rightBmp.length <= 62) return false;
-        return transport.sendBmp(invertBmpPixels(leftBmp), invertBmpPixels(rightBmp));
+        return transport.sendBmp(invertBmpPixels(leftBmp), invertBmpPixels(rightBmp), stillWanted);
     }
 
     private byte[] loadEmptyBmpFromAssets() {
@@ -3059,6 +3093,16 @@ public class G1 extends SGCManager {
             Log.e(TAG, "Failed to load BMP from assets: " + e.getMessage());
             return null;
         }
+    }
+
+    /**
+     * The firmware opened its Even AI screen (left long press) and no feature uses it: exit with
+     * 0x18 (verified C9), then let the arbiter redraw whoever owns the screen, if anyone.
+     */
+    private void closeFirmwareEvenAi(String why) {
+        Bridge.log("G1: closing firmware Even AI screen (" + why + "): 0x18");
+        sendDataSequentially(new byte[] { 0x18 }, false);
+        DisplayArbiter.onGlassesReady();
     }
 
     /** 0x18: leave the current firmware screen (BMP, text, Even AI) and return to idle. */

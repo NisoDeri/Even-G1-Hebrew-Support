@@ -1040,11 +1040,9 @@ class CoreManager {
         if (shouldSendBootingMessage) {
             shouldSendBootingMessage = false
             if (sgc is com.mentra.core.sgcs.G1) {
-                // Welcome card through the arbiter (owner SYSTEM, released after 3 s)
-                com.mentra.core.hebrew.HebrewDisplayPipeline.showTransient(
-                    com.mentra.core.display.DisplayArbiter.Owner.SYSTEM,
-                    "ברוכים הבאים\nHebrew Support Active", 22f, 3000L
-                )
+                // No welcome card on G1: a full-screen BMP sent while the connect commands are
+                // still going out fails intermittently and flashes (2026-12-18). Nothing to show.
+                Bridge.log("MAN: G1 connected (no welcome card)")
             } else {
                 executor.execute {
                     sgc?.sendTextWall("// MentraOS Connected")
@@ -1111,6 +1109,16 @@ class CoreManager {
         } catch (e: Exception) {
             Bridge.log("MAN: FAILED to activate dashboard: ${e.message}")
             e.printStackTrace()
+        }
+
+        // Head-up belongs to one dashboard only. With ours active, the firmware's own dashboard
+        // must not open on head-up, or the two fight every time (seen 2026-12-18). Without ours,
+        // keep the firmware dashboard so head-up still shows something.
+        try {
+            val ours = dashboardManager?.isFeatureActive == true
+            (sgc as? com.mentra.core.sgcs.G1)?.sendHeadUpActionCommand(if (ours) 2 else 0)
+        } catch (e: Exception) {
+            Bridge.log("MAN: Failed to set head-up action: ${e.message}")
         }
 
         // Navigation only registers a notification listener (GPS stays off unless the trail map
