@@ -80,6 +80,9 @@ class G1Transport(private val link: Link) {
          * all three sectors: 1500 ms = 0/10, 2000 ms = 58/58; +50% margin (FIRMWARE_FACTS.md §3).
          */
         const val BMP_CRC_WAIT_MS = 3000L
+        /** After a failure, poll the busy probe at this interval until both lenses are idle. */
+        private const val BMP_IDLE_POLL_MS = 400L
+        private const val BMP_IDLE_TIMEOUT_MS = 6000L
 
         @JvmStatic
         fun buildBmpChunks(image: ByteArray): List<ByteArray> {
@@ -275,6 +278,7 @@ class G1Transport(private val link: Link) {
                 Bridge.log("$TAG: BMP ok in ${elapsed}ms (${left.size} bytes; $lastTiming)")
             } else {
                 Bridge.log("$TAG: BMP FAILED after retry: $error")
+                dumpFailedImage(images.getValue(Side.LEFT))
             }
             return error == null
         }
@@ -283,11 +287,29 @@ class G1Transport(private val link: Link) {
     // Pacing experiments for the intermittent CRC rejections seen on the glasses (2026-12-17,
     // docs/FIRMWARE_FACTS.md section 3). Read per transfer from the G1 Debug screen settings.
     private fun tuning(key: String, default: Long): Long =
-        ((GlassesStore.get("core", key) as? Number)?.toLong() ?: default).coerceIn(0, 2000)
+        ((GlassesStore.get("core", key) as? Number)?.toLong() ?: default).coerceIn(0, 10_000)
 
     /** Phase timing of the last transfer attempt, for the logs and the debug screen. */
     @Volatile var lastTiming: String = ""
         private set
+
+    /**
+     * Diagnostics: keep up to 20 images that failed even after the retry, named by their CRC,
+     * in Android/data/com.mentra.mentra/files/g1_bmp_fail/ (pull with adb). Some images fail
+     * every time from an idle lens (e.g. the welcome card), so the content matters.
+     */
+    private fun dumpFailedImage(image: ByteArray) {
+        try {
+            val dir = java.io.File(Bridge.getContext().getExternalFilesDir(null), "g1_bmp_fail")
+            if (!dir.exists() && !dir.mkdirs()) return
+            if ((dir.list()?.size ?: 0) >= 20) return
+            val name = G1Debug.hex(buildCrcPacket(image)).replace(" ", "").substring(2) + ".bmp"
+            val file = java.io.File(dir, name)
+            if (!file.exists()) file.writeBytes(image)
+        } catch (e: Exception) {
+            Bridge.log("$TAG: could not save failed image: ${e.message}")
+        }
+    }
 
     /** One transfer attempt. Returns null on success or an error description. */
     private fun transferOnce(images: Map<Side, ByteArray>): String? {
@@ -359,14 +381,37 @@ class G1Transport(private val link: Link) {
 
     /**
      * Firmware recovery after an aborted transfer: 20 0D 0E resets the chunk counter (F3),
-     * 0x16 resets the write offset / base address / last CRC (F4). Replies are ignored.
+     * 0x16 resets the write offset / base address / last CRC (F4).
+     *
+     * Then wait until both lenses are idle. A dummy `16 00 00 00 00` is answered C9 only when the
+     * lens's storage thread has committed everything and its CRC state is back to 0; while it is
+     * still writing a rejected image it answers CA. Seen 2026-12-18: after a burst of rejected
+     * transfers the left lens stayed busy for minutes because every retry was sent before it had
+     * caught up, so every retry failed too (FIRMWARE_FACTS.md 3a). Retrying only once both lenses
+     * are idle breaks that cascade.
      */
     private fun resetBmpState() {
+        val start = System.currentTimeMillis()
         val end = requestBoth(BMP_END, 600)
-        val crc = requestBoth(byteArrayOf(0x16, 0, 0, 0, 0), 600)
-        Bridge.log("$TAG: BMP reset replies: " + Side.values().joinToString("; ") { s ->
-            "${s.label} 20->${end[s]?.let { G1Debug.hex(it, 4) } ?: "none"} 16->${crc[s]?.let { G1Debug.hex(it, 6) } ?: "none"}"
-        })
+        var probes = 0
+        var crc: Map<Side, ByteArray?>
+        var idle: Boolean
+        while (true) {
+            crc = requestBoth(byteArrayOf(0x16, 0, 0, 0, 0), 600)
+            probes++
+            idle = crc.values.all { it != null && it.size > 5 && (it[5].toInt() and 0xFF) == ACK_OK }
+            if (idle || stopped || System.currentTimeMillis() - start > BMP_IDLE_TIMEOUT_MS) break
+            if (!link.isConnected(Side.LEFT) || !link.isConnected(Side.RIGHT)) break
+            try {
+                Thread.sleep(BMP_IDLE_POLL_MS)
+            } catch (_: InterruptedException) {
+                break
+            }
+        }
+        Bridge.log("$TAG: BMP reset: ${if (idle) "idle" else "STILL BUSY"} after $probes probe(s), " +
+            "${System.currentTimeMillis() - start}ms; " + Side.values().joinToString("; ") { s ->
+                "${s.label} 20->${end[s]?.let { G1Debug.hex(it, 2) } ?: "none"} 16->${crc[s]?.let { G1Debug.hex(it, 6) } ?: "none"}"
+            })
         try {
             Thread.sleep(100)
         } catch (_: InterruptedException) {
