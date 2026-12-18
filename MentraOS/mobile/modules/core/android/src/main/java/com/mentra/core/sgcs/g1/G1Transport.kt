@@ -73,13 +73,16 @@ class G1Transport(private val link: Link) {
         private const val ACK_OK = 0xC9
         private const val BMP_ACK_TIMEOUT_MS = 3000L
         /**
-         * Wait between the "20 C9" end reply and the 0x16 CRC. The glasses reply to 0x20 before
-         * their storage thread has written the last 4 KB blocks (and the final partial block is
-         * only written after the end marker); 0x16 is compared against the CRC of what has been
-         * committed so far, so an early 0x16 gets CA. Measured 2026-12-17 with frames that change
-         * all three sectors: 1500 ms = 0/10, 2000 ms = 58/58; +50% margin (FIRMWARE_FACTS.md §3).
+         * When to send the 0x16 CRC, counted from SENDING the 20 0D 0E end packet. The glasses
+         * have two limits (FIRMWARE_FACTS.md §3a, measured 2026-12-17/18, frames that change all
+         * three 4 KB sectors):
+         *  - too early (< ~2.0 s): their storage thread is still writing, the CRC of what is
+         *    committed differs, reply CA, image not shown;
+         *  - too late (> ~3.4 s): reply C9 but the image is NOT displayed (gap 3375 ms showed,
+         *    3383 ms and above did not; 2.5-2.6 s showed 9/10).
+         * 2600 ms sits in the middle of that window.
          */
-        const val BMP_CRC_WAIT_MS = 3000L
+        const val BMP_CRC_WAIT_MS = 2600L
         /** After a failure, poll the busy probe at this interval until both lenses are idle. */
         private const val BMP_IDLE_POLL_MS = 400L
         private const val BMP_IDLE_TIMEOUT_MS = 6000L
@@ -333,6 +336,7 @@ class G1Transport(private val link: Link) {
         val tChunks = System.currentTimeMillis() - t0
         lastTiming = "chunks ${tChunks}ms (delay $chunkDelay, ack $chunkAck)"
 
+        val endSentAt = System.currentTimeMillis()
         var endReplies = requestBoth(BMP_END, BMP_ACK_TIMEOUT_MS)
         if (endReplies.values.any { it == null }) {
             // The official app retries a timed-out end packet; do it once.
@@ -348,9 +352,11 @@ class G1Transport(private val link: Link) {
         }
 
         val tEnd = System.currentTimeMillis() - t0
-        if (crcWait > 0) {
+        // crcWait counts from sending the end packet (the display window does too), not from its reply.
+        val remaining = crcWait - (System.currentTimeMillis() - endSentAt)
+        if (remaining > 0) {
             try {
-                Thread.sleep(crcWait)
+                Thread.sleep(remaining)
             } catch (_: InterruptedException) {
             }
         }
@@ -361,8 +367,8 @@ class G1Transport(private val link: Link) {
         } else {
             Side.values().associateWith { request(it, crcPackets.getValue(it), BMP_ACK_TIMEOUT_MS) }
         }
-        lastTiming = "chunks ${tChunks}ms, end@${tEnd}ms, crc@${tCrcStart}ms, done@${System.currentTimeMillis() - t0}ms " +
-            "(delay $chunkDelay, wait $crcWait, ack $chunkAck)"
+        lastTiming = "chunks ${tChunks}ms, end@${tEnd}ms, crc@${tCrcStart}ms (${tCrcStart - tChunks}ms after end sent), " +
+            "done@${System.currentTimeMillis() - t0}ms (delay $chunkDelay, crc at $crcWait after end, ack $chunkAck)"
         // Reply: 16 c1 c2 c3 c4 <status>. Check both lenses and report both, with what we sent.
         val bad = crcReplies.filter { (_, reply) ->
             reply == null || (reply.size > 5 && (reply[5].toInt() and 0xFF) != ACK_OK)

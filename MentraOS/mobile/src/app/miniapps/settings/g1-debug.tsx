@@ -171,9 +171,9 @@ export default function G1DebugScreen() {
             onChange={(v) => setChunkDelay(v)}
           />
           <ChoiceRow
-            label="Wait before CRC"
-            options={[0, 1000, 1500, 2000, 3000].map((v) => ({label: v === 0 ? "0" : `${v / 1000}s`, value: v}))}
-            value={Number(crcWait ?? 3000)}
+            label="CRC after end"
+            options={[0, 2000, 2300, 2600, 3000].map((v) => ({label: v === 0 ? "0" : `${(v / 1000).toFixed(1)}s`, value: v}))}
+            value={Number(crcWait ?? 2600)}
             onChange={(v) => setCrcWait(v)}
           />
           <ChoiceRow

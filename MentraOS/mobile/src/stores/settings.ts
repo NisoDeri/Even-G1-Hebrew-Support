@@ -568,10 +568,11 @@ export const SETTINGS: Record<string, Setting> = {
     saveOnServer: false,
     persist: true,
   },
-  // Wait between "20 C9" and the 0x16 CRC; see G1Transport.BMP_CRC_WAIT_MS (docs/FIRMWARE_FACTS.md §3)
+  // When to send the 0x16 CRC, counted from sending 20 0D 0E; see G1Transport.BMP_CRC_WAIT_MS
+  // (docs/FIRMWARE_FACTS.md §3a: too early = CA, too late = accepted but not displayed)
   g1_bmp_crc_wait_ms: {
     key: "g1_bmp_crc_wait_ms",
-    defaultValue: () => 3000,
+    defaultValue: () => 2600,
     writable: true,
     saveOnServer: false,
     persist: true,
