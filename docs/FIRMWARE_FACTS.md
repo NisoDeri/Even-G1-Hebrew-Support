@@ -79,13 +79,48 @@ between `20 C9` and `0x16`):
 | D | worst case: all 3 sectors change | 1500 ms | 0 / 10 | all retries failed too |
 | E | worst case | 2000 ms | 10 / 10 | avg 2.9 s, max 3.6 s |
 | E2 | worst case | 2000 ms | 48 / 48 | avg 2.85 s, max 3.8 s; stopped at 48 (phone unplugged) |
+| T1b | worst case, user watching | 0 | 0 / 10 (L ok on 3, R ok on 7) | left eye saw 3, right eye saw 7 |
+| T2 | worst case, user watching | 2000 ms* | R 10/10, L 0/10 (L backlogged) | right eye 9/10, left none |
+| T4 | worst case, user watching | 3000 ms | 10 / 10 | user saw 1/10 (display window) |
+| gate | worst case, 200 planned | 3000 ms | 26 OK, then R backlogged | user saw 5/26; stopped at 49 |
+| T5 | worst case | 2600 ms after end sent | 10 / 10 | ~3.0 s per frame; visual check interrupted |
 
-Decision: default wait **3000 ms** (smallest passing value 2000 ms + 50%), in
-`G1Transport.BMP_CRC_WAIT_MS` and the `g1_bmp_crc_wait_ms` setting (G1 Debug → Pacing).
-Cost: a worst-case frame takes ~3.8 s end to end, and the image appears only when `0x16` is
-processed (the storage thread then loads it), so this delays what the user sees. Follow-up:
-scale the wait with the number of 4 KB sectors that changed versus the last image the lens
-accepted (zero changed sectors = no write at all).
+\* the transport clamped every tuning value to 2000 ms until commit a388018, so the "3000 ms"
+runs before it (E, E2 on 2026-12-17 were at 2000 anyway) and T2/T3 ran at 2000 ms.
+
+Decision on 2026-12-17: wait 3000 ms after the `20 C9` reply (2000 ms + 50%). **Superseded on
+2026-12-18**, see below: in practice the transport clamped it to 2000 ms, and a real 3 s wait puts
+the CRC outside the display window.
+
+### 3a-2. Display window, backlog, busy probe (2026-12-18, glasses worn, user reading the frames)
+
+- **`C9` is not the same as "shown".** The CRC must arrive within a window counted from *sending*
+  `20 0D 0E`:
+  - **< ~2.0 s:** storage not finished, reply `CA`, nothing shown. A lens that answered `C9`
+    showed its frame: frame 3 passed only on L and the left eye saw 3; frame 7 passed only on R
+    and the right eye saw 7.
+  - **2.5–2.6 s** (wait 2000 ms after the reply): right lens `C9` 10/10, right eye saw 9/10.
+  - **> ~3.4 s** (wait 3000 ms after the reply): `C9` 26/26 and 10/10, but the user saw only 5/26
+    and 1/10. In the 10-frame run the only frame seen had the shortest gap (3375 ms); 3383 ms and
+    above were not seen.
+  - **Decision:** send `0x16` **2600 ms after sending `20 0D 0E`** (`BMP_CRC_WAIT_MS`,
+    `g1_bmp_crc_wait_ms`, G1 Debug → "CRC after end"). 10/10 `C9` at ~3.0 s per frame. Visual
+    check of all 10 not completed: an accidental head-up interrupted it.
+- **Backlog cascade:** after rejected transfers, a lens keeps writing the rejected images. The
+  busy probe `16 00 00 00 00` answers `CA` until its storage is idle, then `C9`.
+  - After a burst of no-wait transfers, L stayed busy for minutes because every retry was sent
+    before it caught up.
+  - During the 200-frame run, R fell behind after 26 frames (one frame every 3.8 s) and needed
+    ~45 s after the run stopped to become idle again.
+  - The transport now polls the probe (400 ms, up to 6 s) before a retry.
+- **Screen id during our BMP frames is `0x10`** on both lenses (polled with `39 04 00 00` between
+  frames), not `07` as the review assumed. After `0x18` it is `00`.
+- **Welcome card at connect:** it failed on both lenses at 3 s (10:36, retry from idle also `CA`)
+  and passed at 10:41 with the same settings. Intermittent; it is sent while the connect
+  commands are still going out. Not investigated further.
+- **Continuous full-screen BMPs are too much for the glasses.** The 200-frame gate (one frame
+  every ~4 s, all sectors changing) overloaded the right lens's flash after ~100 s. The gate as
+  written tests an unrealistic load; see docs/STATUS.md.
 
 ### 3b. Gate runs
 
@@ -117,7 +152,8 @@ off), `03 0A` (silent mode off), `18` (exit), `01 1F 01` (brightness), `04 …` 
 | `26 08 00 01 02 01 04 05` | `26 06 00 01 02 C9` (L and R) | Height 4 / depth 5 accepted (native screens) |
 | `2C 01` | L `2C 66 4A …`, R `2C 66 40 …` | Battery 74% / 64% |
 | `25 06 00 <seq> 04 <seq>` | echoed unchanged | Heartbeat (framing fix confirmed) |
-| `6E 74` | none with `6E` | Firmware version query: wrong command for this firmware? |
+| `6E 74` | none with `6E`; R sent `4E 4E 00` right after | Firmware version query: wrong command for this firmware? |
+| `39 04 00 00` | `39 04 00 00 00 <id>` | `10` while our BMP frames run, `00` after `0x18` |
 | (unsolicited) | R `22 0A 00 00 01 00 00 00 00 01` | Right after connect; meaning unknown |
 
 ## 5. Head-up action `0x08`
